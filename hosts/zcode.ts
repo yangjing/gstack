@@ -13,6 +13,7 @@ import { defineHost } from './define-host';
 const zcode = defineHost({
   name: 'zcode',
   displayName: 'ZCode',
+  tier: 'full',
 
   extraPathRewrites: [
     { from: 'CLAUDE.md', to: 'AGENTS.md' },

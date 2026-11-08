@@ -76,13 +76,13 @@ Inventory of every setup side effect, by phase (line numbers are approximate):
 |---|---|---|
 | Build | `browse/dist`, `design/dist`, `make-pdf/dist`, `bin/gstack-cso-*` in the source checkout | source |
 | Hosts record | `.gstack-installed-hosts` in the source checkout: every host setup installed from it, additive (#1694) | source |
-| Generation | renders for the recorded hosts only (`.agents/`, `.kiro/`, `.factory/`, `.opencode/`, `.cursor/`, `.copilot/`, `.agy/`, `.gemini-cli/`) in the source checkout; `gstack-patch-names` rewrites Claude `name:` fields in place | source |
+| Generation | renders for the recorded hosts only (`.agents/`, `.kiro/`, `.factory/`, `.opencode/`, `.cursor/`, `.copilot/`, `.agy/`, `.gemini-cli/`, `.zcode/`, `.kimi-code/`) in the source checkout; `gstack-patch-names` rewrites Claude `name:` fields in place | source |
 | Render prune | renders of hosts the record does not name: links into the checkout removed, generated files moved to `$GSTACK_STATE_ROOT/backups/host-renders/<ts>-<id>/`, other files kept | source / state root |
 | Chromium | Playwright cache (`~/.cache/ms-playwright`), lock under the state root | machine |
 | Config | `skill_prefix`, `timeline_stop_hook`, team-mode keys in `$GSTACK_STATE_ROOT/config.yaml` | state root |
 | Claude arm | `~/.claude/skills/gstack` link, one dir per skill with a `SKILL.md` link, alias copies | selected host |
 | Codex arm | `${CODEX_HOME:-~/.codex}/skills/gstack` runtime root, `gstack-*` links into `.agents/skills`, `.agents/skills/gstack` sidecar | selected host |
-| Kiro, Factory, OpenCode, Cursor, Copilot, Antigravity, Gemini CLI arms | the host's `skills/gstack` runtime root (built beside the live one and swapped in) and `gstack-*` links | selected host |
+| Kiro, Factory, OpenCode, Cursor, Copilot, Antigravity, Gemini CLI, ZCode, Kimi Code arms | the host's `skills/gstack` runtime root (built beside the live one and swapped in) and `gstack-*` links | selected host |
 | OpenCode commands | `~/.config/opencode/commands/gstack-*.md` with a managed marker (#2629); user command files are never touched | selected host |
 | Registry | one row per activated install in `installs.tsv` | state root |
 | Migrations | whatever each `v*.sh` repairs; marker in the state root | state root |
@@ -182,6 +182,8 @@ Hosts with `safetyHooks: 'advisory'` get one line at the top of `/careful`,
 | Host | Date | Host version | gstack version | Evidence |
 |---|---|---|---|---|
 | claude | 2026-10-02 | Claude Code 2.1.284 (CI image pin) | v1.91.13.0 (1c54555) | gate-tier evals, real Claude Code sessions: https://github.com/garrytan/gstack/actions/runs/37033755821 |
+| zcode | 2026-11-08 | ZCode Desktop 3.17.2 (GLM-5.3 session) | v1.98.0.0 (007e712 + this certification diff) | conformance kit 24/24 (007e712 plus this diff, which completes the kit's DISCOVERY table); real ZCode session: `/review` over the tier-cert diff, plus `./setup --host zcode` upgrading the v1.91.2-era install; transcripts: `~/.gstack/cert/zcode/2026-11-08/` |
+| kimi | 2026-11-08 | Kimi Code CLI 2.5.1 | v1.98.0.0 (007e712 + this certification diff) | conformance kit 24/24 (same tree as zcode's row); real `./setup --host kimi` upgrade of the v1.91.2-era install; representative `/review` over `HEAD~1..HEAD` in Kimi Code CLI 2.5.1; transcripts: `~/.gstack/cert/kimi/2026-11-08/` |
 
 Codex stays `experimental` until its periodic cases (`codex-discover-skill`,
 `codex-review`) pass on the CI image's pinned Codex CLI and a row is added.

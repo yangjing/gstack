@@ -3334,6 +3334,19 @@ describe('Codex generation (--host codex)', () => {
   });
 });
 
+// ─── Kimi generation tests ───────────────────────────────────
+
+describe('Kimi generation (--host kimi)', () => {
+  // .kimi-code/ is gitignored — read the module-level out-dir render
+  // (--host all covers kimi) instead of the in-place render, which only
+  // exists where ./setup --host kimi ran.
+  test('direct helper commands resolve through $GSTACK_ROOT, never a literal kimi path', () => {
+    const content = fs.readFileSync(path.join(EXTERNAL_OUT, '.kimi-code', 'skills', 'gstack', 'SKILL.md'), 'utf-8');
+    expect(content).toContain('$GSTACK_ROOT/bin/gstack-telemetry-log');
+    expect(content).not.toContain('~/.kimi-code/skills/gstack/bin/gstack-telemetry-log');
+  });
+});
+
 // ─── Factory generation tests ────────────────────────────────
 
 describe('Factory generation (--host factory)', () => {

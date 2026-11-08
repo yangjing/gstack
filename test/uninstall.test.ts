@@ -276,6 +276,59 @@ describe('gstack-uninstall', () => {
       expect(stderr).toContain('gstack-fork-notes');
       expect(stderr).toContain('gstack-my-rules');
     });
+
+    test('--force removes managed ZCode/Kimi installs and preserves unowned gstack-prefixed dirs', () => {
+      const banner = '<!-- AUTO-GENERATED from SKILL.md.tmpl - DO NOT EDIT DIRECTLY -->\n# x\n';
+      const kimiHome = path.join(tmpDir, 'kimi-custom');
+      const render = path.join(tmpDir, 'render', 'gstack-review');
+      fs.mkdirSync(render, { recursive: true });
+      fs.writeFileSync(path.join(render, 'SKILL.md'), banner);
+      for (const [, skills] of [['zcode', path.join(mockHome, '.zcode/skills')], ['kimi', path.join(kimiHome, 'skills')]] as const) {
+        fs.mkdirSync(path.join(skills, 'gstack'), { recursive: true });
+        fs.writeFileSync(path.join(skills, 'gstack', 'SKILL.md'), banner);
+        fs.symlinkSync(render, path.join(skills, 'gstack-review'));
+        fs.mkdirSync(path.join(skills, 'gstack-user-notes'), { recursive: true });
+        fs.writeFileSync(path.join(skills, 'gstack-user-notes', 'SKILL.md'), '# mine\n');
+        fs.writeFileSync(path.join(skills, 'gstack-user-notes.txt'), '# mine\n');
+      }
+
+      const result = spawnSync('bash', [UNINSTALL, '--force', '--keep-state'], {
+        stdio: 'pipe', timeout: 30_000, cwd: mockGitRoot,
+        env: { ...process.env, HOME: mockHome, KIMI_CODE_HOME: kimiHome, GSTACK_DIR: path.join(mockHome, '.claude', 'skills', 'gstack'), GSTACK_STATE_DIR: path.join(mockHome, '.gstack') },
+      });
+
+      expect(result.status).toBe(0);
+      for (const skills of [path.join(mockHome, '.zcode/skills'), path.join(kimiHome, 'skills')]) {
+        expect(fs.existsSync(path.join(skills, 'gstack'))).toBe(false);
+        expect(fs.existsSync(path.join(skills, 'gstack-review'))).toBe(false);
+        expect(fs.existsSync(path.join(skills, 'gstack-user-notes', 'SKILL.md'))).toBe(true);
+        expect(fs.existsSync(path.join(skills, 'gstack-user-notes.txt'))).toBe(true);
+      }
+      expect(fs.existsSync(path.join(render, 'SKILL.md'))).toBe(true);
+      expect(result.stderr.toString()).toContain('gstack-user-notes');
+      const manual = fs.readFileSync(path.join(ROOT, 'docs', 'uninstall.md'), 'utf8');
+      expect(manual).not.toContain('rm -rf ~/.zcode/skills/gstack*');
+      expect(manual).not.toContain('rm -rf "${KIMI_CODE_HOME:-$HOME/.kimi-code}/skills/gstack"*');
+    });
+
+    test('--force removes the default ~/.kimi-code install when KIMI_CODE_HOME is unset, and a banner-less gstack runtime root', () => {
+      const skills = path.join(mockHome, '.kimi-code', 'skills');
+      // Default-branch expansion: env unset, install lives at ~/.kimi-code.
+      // The canonical `gstack` root carries no SKILL.md (an old/partial
+      // install setup would replace): uninstall must mirror setup and remove
+      // it, never resurrect it on the next upgrade.
+      fs.mkdirSync(path.join(skills, 'gstack', 'bin'), { recursive: true });
+      fs.mkdirSync(path.join(skills, 'gstack-user-notes'), { recursive: true });
+      fs.writeFileSync(path.join(skills, 'gstack-user-notes', 'SKILL.md'), '# mine\n');
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: mockHome, GSTACK_DIR: path.join(mockHome, '.claude', 'skills', 'gstack'), GSTACK_STATE_DIR: path.join(mockHome, '.gstack') };
+      delete env.KIMI_CODE_HOME;
+      const result = spawnSync('bash', [UNINSTALL, '--force', '--keep-state'], {
+        stdio: 'pipe', timeout: 30_000, cwd: mockGitRoot, env,
+      });
+      expect(result.status).toBe(0);
+      expect(fs.existsSync(path.join(skills, 'gstack'))).toBe(false);
+      expect(fs.existsSync(path.join(skills, 'gstack-user-notes', 'SKILL.md'))).toBe(true);
+    });
   });
 });
 

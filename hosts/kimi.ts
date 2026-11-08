@@ -13,12 +13,19 @@ import { defineHost } from './define-host';
 const kimi = defineHost({
   name: 'kimi',
   displayName: 'Kimi Code CLI',
+  tier: 'full',
 
   globalRoot: '.kimi-code/skills/gstack',
   localSkillRoot: '.kimi-code/skills/gstack',
   hostSubdir: '.kimi-code',
 
-  extraPathRewrites: [
+  // The global path becomes $GSTACK_ROOT (resolved by the preamble env vars)
+  // so a custom KIMI_CODE_HOME install is honored; the trio is restated
+  // because pathRewrites replaces the derived defaults.
+  pathRewrites: [
+    { from: '~/.claude/skills/gstack', to: '$GSTACK_ROOT' },
+    { from: '.claude/skills/gstack', to: '.kimi-code/skills/gstack' },
+    { from: '.claude/skills', to: '.kimi-code/skills' },
     { from: 'CLAUDE.md', to: 'AGENTS.md' },
   ],
 

@@ -25,6 +25,8 @@
 #   ~/.copilot/skills/gstack*     — GitHub Copilot CLI skill install + per-skill symlinks
 #   ~/.gemini/antigravity-cli/skills/gstack* — Antigravity CLI skill install + per-skill symlinks
 #   ~/.gemini/skills/gstack*      — Gemini CLI skill install + per-skill symlinks (gstack-managed only)
+#   ~/.zcode/skills/gstack*       — ZCode skill install + per-skill symlinks (gstack-managed only)
+#   ${KIMI_CODE_HOME:-~/.kimi-code}/skills/gstack* — Kimi Code skill install + per-skill symlinks (gstack-managed only)
 #   harness registrations         — every file gstack-harness wrote into OpenClaw,
 #                                   Hermes, a Dot or another harness (from its
 #                                   ledger; edited files move to a backup), and
@@ -146,6 +148,8 @@ if [ "$FORCE" -eq 0 ]; then
   [ -d "$HOME/.copilot/skills" ] && echo "  ~/.copilot/skills/gstack*"
   [ -d "$HOME/.gemini/antigravity-cli/skills" ] && echo "  ~/.gemini/antigravity-cli/skills/gstack*"
   [ -d "$HOME/.gemini/skills" ] && echo "  ~/.gemini/skills/gstack*"
+  [ -d "$HOME/.zcode/skills" ] && echo "  ~/.zcode/skills/gstack*"
+  [ -d "${KIMI_CODE_HOME:-$HOME/.kimi-code}/skills" ] && echo "  ${KIMI_CODE_HOME:-~/.kimi-code}/skills/gstack*"
   [ "$KEEP_STATE" -eq 0 ] && [ -d "$STATE_DIR" ] && echo "  $STATE_DIR"
   [ -n "$_LEAVE_ROOT" ] && echo "  (kept) $_LEAVE_ROOT: state root selected by $RESOLVED_VAR; left in place"
 
@@ -561,6 +565,41 @@ if [ -d "$GEMINI_SKILLS" ]; then
     if _cursor_item_is_gstack_managed "$_ITEM"; then
       rm -rf "$_ITEM"
       REMOVED+=("gemini/$(basename "$_ITEM")")
+    else
+      _SKIPPED_DIRS+=("$_ITEM")
+    fi
+  done
+fi
+
+# ─── Remove ZCode skills ────────────────────────────────────
+# ZCode's skills dir is shared with user-authored content, so this gate is
+# stricter than the other hosts': even a plain gstack-prefixed file survives
+# unless it is a link or a bannered generated dir. The one exception mirrors
+# setup's _sidecar_root_user_owned presumption: the canonical runtime root
+# named exactly `gstack` with no SKILL.md is an old or partial gstack install
+# (setup replaces it unconditionally), so removing it here keeps uninstall and
+# upgrade from fighting over it.
+ZCODE_SKILLS="$HOME/.zcode/skills"
+if [ -d "$ZCODE_SKILLS" ]; then
+  for _ITEM in "$ZCODE_SKILLS"/gstack*; do
+    [ -e "$_ITEM" ] || [ -L "$_ITEM" ] || continue
+    if [ -L "$_ITEM" ] || { [ -d "$_ITEM" ] && { [ "$(basename "$_ITEM")" = gstack ] || _cursor_item_is_gstack_managed "$_ITEM"; }; }; then
+      rm -rf "$_ITEM"
+      REMOVED+=("zcode/$(basename "$_ITEM")")
+    else
+      _SKIPPED_DIRS+=("$_ITEM")
+    fi
+  done
+fi
+
+# ─── Remove Kimi Code skills (same shared-dir gate as ZCode) ─
+KIMI_SKILLS="${KIMI_CODE_HOME:-$HOME/.kimi-code}/skills"
+if [ -d "$KIMI_SKILLS" ]; then
+  for _ITEM in "$KIMI_SKILLS"/gstack*; do
+    [ -e "$_ITEM" ] || [ -L "$_ITEM" ] || continue
+    if [ -L "$_ITEM" ] || { [ -d "$_ITEM" ] && { [ "$(basename "$_ITEM")" = gstack ] || _cursor_item_is_gstack_managed "$_ITEM"; }; }; then
+      rm -rf "$_ITEM"
+      REMOVED+=("kimi/$(basename "$_ITEM")")
     else
       _SKIPPED_DIRS+=("$_ITEM")
     fi

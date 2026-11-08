@@ -55,6 +55,22 @@ rm -rf ~/.cursor/skills/gstack* 2>/dev/null
 rm -rf ~/.config/opencode/skills/gstack* 2>/dev/null
 rm -rf ~/.gemini/antigravity-cli/skills/gstack* 2>/dev/null
 rm -rf ~/.gemini/skills/gstack* 2>/dev/null
+# ZCode and Kimi share their skill directories with user-authored content.
+# Remove links and generated installs, never an unowned gstack-prefixed dir.
+manual_remove_managed() {
+  root="$1"
+  [ -d "$root" ] || return 0
+  for item in "$root"/gstack*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    if [ -L "$item" ] || { [ -d "$item" ] && grep -q '<!-- AUTO-GENERATED from' "$item/SKILL.md" 2>/dev/null; }; then
+      rm -rf "$item"
+    else
+      printf 'left in place (not gstack-managed): %s\n' "$item" >&2
+    fi
+  done
+}
+manual_remove_managed ~/.zcode/skills
+manual_remove_managed "${KIMI_CODE_HOME:-$HOME/.kimi-code}/skills"
 
 # 6. Remove temp files
 rm -f /tmp/gstack-* 2>/dev/null

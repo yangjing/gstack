@@ -105,8 +105,9 @@ export function sharedRuntimeRoot(extraSymlinks: string[] = []): HostConfig['run
  * `extraPathRewrites` appends to the derived standard trio
  * (`~/.claude/skills/gstack` → `~/{globalRoot}`, `.claude/skills/gstack` →
  * localSkillRoot, `.claude/skills` → `{hostSubdir}/skills`). Hosts whose
- * rewrites aren't mechanically derivable (codex, factory use $GSTACK_ROOT and
- * an extra review rewrite; claude has none) replace the whole list via
+ * rewrites aren't mechanically derivable (codex, factory, kimi use
+ * $GSTACK_ROOT so an env-var install root is honored, codex/factory with an
+ * extra review rewrite; claude has none) replace the whole list via
  * `pathRewrites` instead. The two are mutually exclusive.
  */
 export interface HostOverrides<N extends string = string>

@@ -12,7 +12,8 @@
  *
  * Precedence: an exported `GSTACK_ROOT` that contains `bin/` and `lib/`; then,
  * on a per-install render, the literal install root (no git call); otherwise the
- * repo-local install, then the host's global root (`CODEX_HOME` on Codex). No
+ * repo-local install, then the host's global root (`CODEX_HOME` on Codex,
+ * `KIMI_CODE_HOME` on Kimi). No
  * root prints one line naming what was tried and the setup command, and exits.
  * The skill-start fence differs (GST-882): an install-root render calls the
  * literal install root's start script and ignores an exported `GSTACK_ROOT`, and
@@ -21,8 +22,16 @@
 import { getHostConfig } from '../../hosts/index';
 import { toShellPath, type TemplateContext } from './types';
 
-/** Per-fence byte budget for the prelude (T-ENG1), asserted by the INV-3 test. */
-export const PRELUDE_BYTE_BUDGET = 400;
+/**
+ * Per-fence byte budget for the prelude (T-ENG1), asserted by the INV-3 test.
+ * 412 (was 400): kimi's env-aware global fallback must name Kimi Code's own
+ * `KIMI_CODE_HOME` and `~/.kimi-code` (13 bytes longer than codex's
+ * `CODEX_HOME`/`~/.codex`), pushing its worst prelude to 410. Unlike agy
+ * (docs/ADDING_A_HOST.md), which met 400 by shortening its own host name, the
+ * env var is Kimi's product contract and not ours to rename. Every other host
+ * still renders ≤400.
+ */
+export const PRELUDE_BYTE_BUDGET = 412;
 /**
  * make-pdf's dev-build override (E2), appended to `P`'s assignment. It is the
  * one fixed segment outside PRELUDE_BYTE_BUDGET: root plus `P=...` fits the
@@ -52,7 +61,9 @@ function resolveRoot(ctx: TemplateContext): string {
 const installFix = (ctx: TemplateContext) => `Fix: ./setup --host ${getHostConfig(ctx.host).name} from your gstack checkout; ./setup --status shows it.`;
 const globalRoot = (ctx: TemplateContext) => {
   const host = getHostConfig(ctx.host);
-  return host.name === 'codex' ? '${CODEX_HOME:-~/.codex}/skills/gstack' : `~/${host.globalRoot}`;
+  if (host.name === 'codex') return '${CODEX_HOME:-~/.codex}/skills/gstack';
+  if (host.name === 'kimi') return '${KIMI_CODE_HOME:-~/.kimi-code}/skills/gstack';
+  return `~/${host.globalRoot}`;
 };
 
 /**

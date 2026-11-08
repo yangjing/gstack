@@ -22,8 +22,8 @@ Usage: ./setup [options]
 
 Options:
   --host <name>     Install for one host. Default: claude. Hosts by tier:
-                      full:             claude
-                      experimental:     codex, kiro, factory, opencode, cursor, copilot, agy, gemini, zcode, kimi, openclaw, hermes
+                      full:             claude, zcode, kimi
+                      experimental:     codex, kiro, factory, opencode, cursor, copilot, agy, gemini, openclaw, hermes
                       instruction-only: slate, gbrain
                       auto:             every installed agent that setup detects
                     An explicit --host never changes another host's install.

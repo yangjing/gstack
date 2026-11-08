@@ -66,6 +66,18 @@ describe('skill-start fence is plain shell on every host (GST-882)', () => {
       expect(r.stdout).toContain('STARTED ');
       expect(r.stdout).toContain('--skill ship');
     });
+    if (host.name === 'kimi') {
+      test('kimi checked-in render: KIMI_CODE_HOME selects the global install', () => {
+        const home = path.join(tmp, 'kimi-default-home');
+        const kimiHome = path.join(tmp, 'kimi-custom-home');
+        const customRoot = path.join(kimiHome, 'skills/gstack');
+        stubStart(path.join(home, '.kimi-code/skills/gstack'));
+        stubStart(customRoot);
+        const r = sh(startFence(ctx('kimi', null)), { HOME: home, KIMI_CODE_HOME: kimiHome });
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stdout).toContain(`STARTED ${customRoot}/bin/gstack-skill-start`);
+      });
+    }
     test(`${host.name} checked-in render: the start lookup picks the root later fences pick`, () => {
       const base = path.join(tmp, `${host.name}-parity`);
       const home = path.join(base, 'home');

@@ -1,22 +1,14 @@
-/** Free regression coverage for the file bundle sent to workflow judges. */
+/** Free regression coverage for the skill file bundle readWorkflowJudgeInput builds. */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { createHash } from 'node:crypto';
-import { readWorkflowJudgeInput, buildWorkflowJudgePrompt } from './helpers/workflow-judge-input';
-import { ENG_REVIEW_EXCERPT } from './helpers/workflow-excerpt';
+import { readWorkflowJudgeInput } from './helpers/workflow-judge-input';
+import { ASK_QUESTIONS_HEADING, ENG_REVIEW_EXCERPT } from './helpers/workflow-excerpt';
+import { readSkillStartup, SHARED_PREAMBLE_FILE } from './helpers/skill-startup';
 
 const ROOT = resolve(import.meta.dir, '..');
 const scratchRoots: string[] = [];
-
-test('cache extraction preserves every byte of the original workflow request and rubric', () => {
-  // Captured from runWorkflowJudge's pre-cache template literal, not from the
-  // new builder: moving request construction must not change the paid metric.
-  const prompt = buildWorkflowJudgePrompt({ judgeContext: 'test workflow', judgeGoal: 'test goal' },
-    { files: [], text: 'full prompt\nincluding lines' });
-  expect(createHash('sha256').update(prompt).digest('hex')).toBe('71cc9c777bf28ff0efd610259b411e3539852f83a0888fa0e92469331f8b9a43');
-});
 
 afterEach(() => {
   for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -36,22 +28,22 @@ function occurrences(text: string, needle: string): number {
   return text.split(needle).length - 1;
 }
 
+/** The bundle: every generated section except runner-only profiles (manifest `runner_only`, plan B4). */
 function sectionPaths(skill: string): string[] {
+  const runnerOnly = new Set((JSON.parse(readFileSync(join(ROOT, skill, 'sections', 'manifest.json'), 'utf8')).sections as Array<{ file: string; runner_only?: boolean }>)
+    .filter(section => section.runner_only).map(section => section.file));
   return readdirSync(join(ROOT, skill, 'sections'))
-    .filter(name => name.endsWith('.md'))
+    .filter(name => name.endsWith('.md') && !runnerOnly.has(name) && name !== SHARED_PREAMBLE_FILE)
     .sort()
     .map(name => `${skill}/sections/${name}`);
 }
 
-describe('workflow judge file bundle', () => {
-  test('the actual Eng judge registration includes authorization and the referenced final gate', () => {
-    const source = readFileSync(join(ROOT, 'test/skill-llm-eval.test.ts'), 'utf8');
-    const registration = source.match(/testIfSelected\('plan-eng-review\/SKILL\.md sections',[\s\S]*?await runWorkflowJudge\(\{([\s\S]*?)\n    \}\);/);
-    expect(registration).not.toBeNull();
-    const options = new Function('ENG_REVIEW_EXCERPT', `return ({${registration![1]}});`)(ENG_REVIEW_EXCERPT);
+describe('skill file bundle', () => {
+  test('the Eng bundle includes authorization and the referenced final gate', () => {
+    const options = { skillPath: ENG_REVIEW_EXCERPT.skillPath, startMarker: '# Plan Review Mode', endMarker: null };
     const input = readWorkflowJudgeInput({ root: ROOT, ...options });
     const entry = input.files.find(file => file.kind === 'entrypoint')!;
-    const complete = readFileSync(join(ROOT, options.skillPath), 'utf8');
+    const complete = readSkillStartup(join(ROOT, options.skillPath));
     expect(entry.content).toBe(complete.slice(complete.indexOf('# Plan Review Mode')));
     expect(entry.content).toContain('Do not build features, acceptance suites or benchmarks unless explicitly authorized');
     expect(entry.content).toContain('## Scope gate');
@@ -107,6 +99,24 @@ describe('workflow judge file bundle', () => {
     expect(header).toMatch(/directives|instructions/i);
     expect(header).toMatch(/(?:not|isn't|does not)[^.\n]*execution order/i);
     expect(text).toContain('STOP and read sections/step.md.');
+  });
+
+  test('cross-skill references retain complete bytes once and fail on missing assets', () => {
+    const root = fixture({
+      'example/SKILL.md': '## Begin\nRead the shared resource.\n## End',
+      'example/sections/local.md': 'Complete local section.',
+      'shared/sections/method.md': 'Shared prefix\n## End\nShared suffix',
+    });
+    const options = { root, skillPath: 'example/SKILL.md', startMarker: '## Begin', endMarker: '## End',
+      references: ['example/sections/local.md', 'shared/sections/method.md', 'shared/sections/method.md'] };
+    const input = readWorkflowJudgeInput(options);
+    expect(input.files.filter(file => file.kind === 'reference')).toEqual([
+      { path: 'shared/sections/method.md', kind: 'reference', content: 'Shared prefix\n## End\nShared suffix', startLine: 1, endLine: 3 },
+    ]);
+    expect(input.files.filter(file => file.path === 'example/sections/local.md')).toHaveLength(1);
+    expect(occurrences(input.text, 'Shared prefix')).toBe(1);
+    expect(() => readWorkflowJudgeInput({ ...options, references: ['shared/missing.md'] })).toThrow();
+    expect(() => readWorkflowJudgeInput({ ...options, references: ['../outside.md'] })).toThrow('Reference outside root');
   });
 
   test('retains section prelude and suffix exactly once when both markers are inside a section', () => {
@@ -189,18 +199,24 @@ describe('workflow judge file bundle', () => {
   test('generated ship includes base-branch initialization and every lazy section once', () => {
     const skillPath = 'ship/SKILL.md';
     const source = readFileSync(join(ROOT, skillPath), 'utf8');
-    // Bind to the paid caller's actual slice and retain both the opening contract
-    // and initialization, regardless of their ordering in the authored workflow.
-    const caller = readFileSync(join(ROOT, 'test/skill-llm-eval.test.ts'), 'utf8');
-    const markers = caller.match(/skillPath: 'ship\/SKILL\.md',\s+startMarker: '([^']+)',\s+endMarker: '([^']+)'/);
-    expect(markers).not.toBeNull();
-    const [, startMarker, endMarker] = markers!;
-    expect(startMarker).toBe('# Ship:');
+    // Retain both the opening contract and initialization, regardless of their
+    // ordering in the authored workflow.
+    const startMarker = '# Ship:';
+    const endMarker = '## Important Rules';
     const input = readWorkflowJudgeInput({ root: ROOT, skillPath, startMarker, endMarker });
     const entrypoint = input.files.find(file => file.kind === 'entrypoint');
     expect(entrypoint?.content).toBe(source.slice(source.indexOf(startMarker), source.indexOf(endMarker, source.indexOf(startMarker))));
     expect(entrypoint?.content).toContain('git remote get-url origin');
-    expect(entrypoint?.content).toContain('**Follow every STOP and AskUserQuestion gate**');
+    expect(entrypoint?.content).toContain('STOP blocks advancement until the stated repair/resume route clears; without one, end this attempt');
+    const flow = entrypoint!.content.replace(/\s+/g, ' ');
+    expect(flow).toContain('Every new invocation repeats Steps 1–16, including both reviews and the docs audit');
+    expect(flow).toContain('children return evidence, not permission to proceed');
+    expect(flow).toContain('Follow the saved work list');
+    expect(flow).not.toContain('| At step | Outcome |');
+    expect(flow).toContain('`gstack-wtree` prints a Git tree hash');
+    expect(flow).toContain('Offline output without that fallback, failure, malformed output or an empty version is unusable');
+    expect(entrypoint?.content).toContain('Answer each AskUserQuestion before continuing');
+    expect(entrypoint?.content).toContain('Routine authorization never waives those gates or their required user decisions');
     expect(entrypoint?.content).toContain('## Step 0: Detect platform and base branch');
     expect(entrypoint?.content).toContain('gh pr view --json baseRefName');
     expect(entrypoint?.content).toContain('Print the detected base branch name.');
@@ -217,19 +233,17 @@ describe('workflow judge file bundle', () => {
 
   test('generated engineering review includes the scope choices and readiness probe its steps reference', () => {
     const skillPath = 'plan-eng-review/SKILL.md';
-    const caller = readFileSync(join(ROOT, 'test/skill-llm-eval.test.ts'), 'utf8');
-    const registration = caller.match(/testIfSelected\('plan-eng-review\/SKILL\.md sections',[\s\S]*?await runWorkflowJudge\(\{([\s\S]*?)\n    \}\);/);
-    expect(registration).not.toBeNull();
-    const options = new Function('ENG_REVIEW_EXCERPT', `return ({${registration![1]}});`)(ENG_REVIEW_EXCERPT);
     expect(ENG_REVIEW_EXCERPT.skillPath).toBe(skillPath);
+    const options = { skillPath, startMarker: '# Plan Review Mode', endMarker: null };
     const input = readWorkflowJudgeInput({ root: ROOT, ...options });
     const entrypoint = input.files.find(file => file.kind === 'entrypoint')!;
     expect(entrypoint.content).toContain('B) A plan or design doc');
     expect(entrypoint.content).toContain('## Scope gate');
     expect(entrypoint.content.indexOf('## Scope gate')).toBeLessThan(entrypoint.content.indexOf('### Step 0: Scope Challenge'));
     expect(entrypoint.content).toContain('## Web research runs in Aside');
-    expect(entrypoint.content).toContain('echo "READY: aside');
-    expect(input.text.indexOf('echo "READY: aside')).toBeLessThan(input.text.indexOf('- **Search check:**'));
+    // E7: the readiness probe prints the resolved Aside path (READY: $_A).
+    expect(entrypoint.content).toContain('echo "READY: $_A');
+    expect(input.text.indexOf('echo "READY: $_A')).toBeLessThan(input.text.indexOf('- **Search check:**'));
     expect(entrypoint.content).not.toContain('- **Search check:**');
     expect(occurrences(input.text, '- **Search check:**')).toBe(1);
     expect(occurrences(input.text, '## Scope gate')).toBe(1);
@@ -245,10 +259,8 @@ describe('workflow judge file bundle', () => {
 
   test('generated design consultation includes the prechecks its proposal and preview reference', () => {
     const skillPath = 'design-consultation/SKILL.md';
-    const caller = readFileSync(join(ROOT, 'test/skill-llm-eval.test.ts'), 'utf8');
-    const markers = caller.match(/skillPath: 'design-consultation\/SKILL\.md',\s+startMarker: '([^']+)',\s+endMarker: '([^']+)'/);
-    expect(markers).not.toBeNull();
-    const [, startMarker, endMarker] = markers!;
+    const startMarker = '## Phase 0:';
+    const endMarker = '## Phase 4:';
     const input = readWorkflowJudgeInput({ root: ROOT, skillPath, startMarker, endMarker });
     const entrypoint = input.files.find(file => file.kind === 'entrypoint')!;
     for (const prerequisite of ['## Phase 0: Pre-checks', 'DESIGN_MD_FORMAT:', 'DESIGN_READY', 'DESIGN_NOT_AVAILABLE']) {
@@ -267,14 +279,14 @@ describe('workflow judge file bundle', () => {
 
   test('generated plan-design passes retain their full section without duplicating Pass 1', () => {
     const input = readWorkflowJudgeInput({
-      root: ROOT, skillPath: 'plan-design-review/SKILL.md', startMarker: '## Review Sections', endMarker: '## CRITICAL RULE',
+      root: ROOT, skillPath: 'plan-design-review/SKILL.md', startMarker: '## Review Sections', endMarker: ASK_QUESTIONS_HEADING,
     });
     expect(input.files.filter(file => file.kind === 'entrypoint')).toHaveLength(0);
     expect(input.files.map(file => file.path)).toEqual(sectionPaths('plan-design-review'));
     const section = input.files.find(file => file.path === 'plan-design-review/sections/review-sections.md');
     expect(section?.content).toBe(readFileSync(join(ROOT, 'plan-design-review/sections/review-sections.md'), 'utf8'));
     expect(section?.content).toStartWith('<!-- AUTO-GENERATED');
-    expect(section?.content).toContain('## CRITICAL RULE');
+    expect(section?.content).toMatch(ASK_QUESTIONS_HEADING);
     expect(section?.content).toContain('## Formatting Rules');
     expect(occurrences(input.text, '### Pass 1: Information Architecture')).toBe(1);
   });

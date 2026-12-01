@@ -21,6 +21,7 @@
  * Rendered by bin/gstack-gate; rows land in decisions.jsonl (lib/headless-artifacts.ts).
  */
 import { createHash } from 'node:crypto';
+import { ownerWordsLine, type OwnerLine } from './autoplan-owner-text';
 import type { DecisionRow } from './headless-artifacts';
 
 /** `changes_plan`: choosing this option is an accepted plan change (reopens its phase plus Eng, prints APPLY:). */
@@ -38,16 +39,17 @@ export interface GateItem {
   origin?: string;
   /** Advisory lines rendered under the item (PLAN_REALITY: a plan term with no number, arm list or rule body). */
   flags?: string[];
-  /** Answered at an earlier revision on an unchanged proposal from a phase that did not rerun. */
+  /** Answered at an earlier revision on an unchanged proposal from a phase that did not rerun, or an owner-page item the owner answered whose basis is unchanged. */
   carried?: { from: string; chosen: string; gate_rev: number };
   /** A round-cap item (lib/autoplan-budget.ts): `b` grants the phase one more round and reopens it. */
-  cap?: { phase: string; kind: 'deferred' | 'blocker' | 'delta'; ref?: string };
+  cap?: { phase: string; kind: 'deferred' | 'blocker' | 'delta'; ref?: string; /** A delta item for every phase revise `ref` passed at its cap; absent on a gate written with one delta item per phase. */ phases?: string[] };
   /** The buildGate branch that wrote it (lib/autoplan-gate.ts); `kind` alone mislabels disagreements and single-voice challenges. */
   item_class?: ItemClass;
   /** An open Critical or High finding (its ids, a paired twin included): `a` applies the reviewer's fix to the plan. */
   finding?: string[];
 }
-export type ItemClass = 'challenge2' | 'challenge1' | 'disagree' | 'agent' | 'cap_deferred' | 'cap_blocker' | 'cap_delta' | 'finding' | 'p1';
+export type ItemClass = 'challenge2' | 'challenge1' | 'disagree' | 'agent' | 'cap_deferred' | 'cap_blocker' | 'cap_delta' | 'finding' | 'p1'
+  | 'proposal' | 'confirm_direction' | 'day_one' | 'cut' | 'cuts' | 'owner_words' | 'owner_choice';
 export interface GateList { schema_version: 1; run: string; gate_rev: number; items: GateItem[]; title?: string;
   /** Bumped by every `recommend`, so a `rec` relayed before it no longer matches `recHash`. */
   rec_rev?: number;
@@ -55,9 +57,13 @@ export interface GateList { schema_version: 1; run: string; gate_rev: number; it
   rec_hash_v?: 2;
   /** The plan's plain-language ask, read from the reviewed plan (lib/captain-brief.ts `buildEli5`); printed first. */
   eli5?: GateEli5;
+  /** The plan's `### Owner's words` (lib/autoplan-owner-text.ts): the quotes a challenge must name to keep the plan's direction; `verified` when a recorded owner reply holds it. */
+  owner_words?: { status: 'ok' | 'malformed' | 'none'; quotes: Array<{ n: number; who: string; text: string; verified: boolean; ruling_verified?: boolean; line?: OwnerLine }>; reason?: string; fix?: string };
+  /** A first version (a Day one section or `--first-version`): the owner brief adds the gstack-first-use line. */
+  first_version?: boolean;
   /** The one-reviewer check of an unreviewed post-cap delta before a carry (lib/autoplan-carry.ts). */
   carry_check?: { attempt: string; model: string; verdict: 'passed' | 'failed' | 'unavailable'; max_severity: string; findings: number; at: string } }
-/** The captain approvals shape (docs/captain.md § Approvals), section text taken from the reviewed plan; '' when absent. */
+/** The captain approvals shape (crew/docs/captain.md § Approvals), section text taken from the reviewed plan; '' when absent. */
 export interface GateEli5 { summary: string; before_after: string; why: string; cause: string; decisions: string; plan_file_sha256: string }
 export const ELI5_FIELDS = [['before_after', 'Before → after'], ['why', 'Why it matters'], ['cause', 'What caused this work'], ['decisions', 'Big decisions']] as const;
 
@@ -135,6 +141,7 @@ export function renderGate(list: GateList, page = 1, pageSize = PAGE_SIZE): stri
   lines.push(`GATE: run=${list.run} gate_rev=${list.gate_rev} items=${list.items.length} page=${current}/${pages}${list.title ? ` — ${list.title}` : ''}`);
   lines.push('');
   if (list.eli5 && current === 1) lines.push(...renderEli5(list.eli5), '');
+  if (list.owner_words && current === 1) lines.push(...renderOwnerWords(list.owner_words), '');
   if (list.carry_check) lines.push(`Carry check ${list.carry_check.attempt}: ${list.carry_check.verdict} (${list.carry_check.model}; ${list.carry_check.findings} finding(s), highest ${list.carry_check.max_severity}).`, '');
   list.items.slice(start, start + pageSize).forEach((item, i) => {
     const n = start + i + 1;
@@ -159,6 +166,12 @@ export function renderEli5(e: GateEli5): string[] {
   const lines = e.summary.trim() ? ['ELI5', e.summary.trim()] : [];
   for (const [key, title] of ELI5_FIELDS) if (e[key].trim()) lines.push(...(lines.length ? [''] : []), `${title}:`, e[key].trim());
   return lines;
+}
+
+/** The OWNER_WORDS line, then each quote a challenge must name to keep the plan's direction, marked when no recorded owner reply holds it. */
+export function renderOwnerWords(w: NonNullable<GateList['owner_words']>): string[] {
+  return [ownerWordsLine(w, w.quotes.filter(q => !q.verified).length), "Owner's words (a reviewer's challenge to one of these keeps the plan's direction; anything else the plan says is a proposal):",
+    ...w.quotes.map(q => `${q.n}. ${q.who}: "${q.text}"${q.verified ? '' : ' (unverified: no recorded owner reply holds it)'}`)];
 }
 
 function exampleTokens(list: GateList): string {
@@ -273,6 +286,9 @@ export function decisionRows(list: GateList, extra: Partial<DecisionRow> = {}): 
 
 /** `--by` values: the owner typing tokens, or an agent relaying or deciding them. */
 export const ANSWERED_BY_RE = /^(human|agent:[A-Za-z0-9_.:-]+)$/;
+
+/** The agent whose own words (`--words-by agent:<id>`) an answer was in; never the owner's words, so they approve no plan, carry no gate and settle no user challenge. */
+export const agentWords = (r: { words_by?: string }): string | undefined => r.words_by || undefined;
 
 /** Who answered and in whose words: a new answer replaces all of it, so an earlier answerer's fields never survive under a later one. */
 const PROVENANCE = ['answered_by', 'owner_reply', 'owner_reply_parsed', 'answer_words', 'answer_words_parsed', 'words_by', 'carried_gate_from', 'carried_gate_rev', 'carry_reason', 'carried_answered_by'] as const;

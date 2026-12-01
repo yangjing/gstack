@@ -99,7 +99,7 @@ exec ${quote(Bun.which('cat')!)} "$@"
       }));
     };
     // #2914: the selected model and its source are printed before the paid call.
-    const selected = (cached = false) => `CODEX_MODEL: gpt-6-astra (exec; role: plan-review, tier: frontier; source: gstack catalog frontier/openai (verified 2026-10-07))\nAUTH_OK\nMODEL_OK${cached ? ' (cached)' : ''}\nHINT: If the review rejects the selected model, repair its winning source: gstack-config set model_frontier_openai <model-id>; gstack-config set plan_review_tier smart; gstack-config set plan_review_tier host.\n`;
+    const selected = (cached = false) => `CODEX_MODEL: gpt-6.2-astra (exec; role: plan-review, tier: frontier; source: gstack catalog frontier/openai (verified 2026-11-24))\nAUTH_OK\nMODEL_OK${cached ? ' (cached)' : ''}\nHINT: If the review rejects the selected model, repair its winning source: gstack-config set model_frontier_openai <model-id>; gstack-config set plan_review_tier smart; gstack-config set plan_review_tier host.\n`;
     return { dir, run, stale, staleError, calls, selected,
       created: () => fs.existsSync(created) ? fs.readFileSync(created, 'utf8').trim().split('\n') : [],
       cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
@@ -298,6 +298,11 @@ describe('outside-voice dispatch contract', () => {
       {
         expectMentions(output, [['without', 'unavailable', 'launching']], 'output');
         expectMentions(output, [['do not', 'completed', 'reviewer']], 'output');
+        if (host.name === 'codex') {
+          expect(output).toContain('Codex offers no read-only Plan subagent type');
+          expect(output).not.toMatch(/TaskStop|run_in_background|subagent_type/);
+          continue;
+        }
         expect(output, host.name).toContain('Do not set a model\noverride');
         expect(hasBoundedOutsideVoiceWait(output), host.name).toBe(true);
       }
@@ -327,8 +332,6 @@ const GENERATED_WITH_GUIDANCE = [
   'autoplan/sections/design-phase.md',
   'autoplan/sections/eng-phase.md',
   'autoplan/sections/dx-phase.md',
-  // CSO's private startup does not import the shared synchronous-dispatch
-  // guidance and its bounded worker policy is specified in its own skeleton.
   'design-consultation/sections/proposal-and-preview.md',
   'design-review/sections/outside-voices.md',
   'document-release/sections/release-body.md',

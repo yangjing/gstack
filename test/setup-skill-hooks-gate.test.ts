@@ -22,6 +22,7 @@ import {
 const setupSrc = fs.readFileSync(path.join(ROOT, 'setup'), 'utf8');
 const settingsHookSrc = fs.readFileSync(path.join(ROOT, 'bin', 'gstack-settings-hook'), 'utf8');
 const gateFn = setupSrc.slice(setupSrc.indexOf('_skill_hook_gate() {'), setupSrc.indexOf('\n}\n', setupSrc.indexOf('_skill_hook_gate() {')) + 3);
+const bunPathFn = setupSrc.slice(setupSrc.indexOf('_bun_path() {'), setupSrc.indexOf('\n}\n', setupSrc.indexOf('_bun_path() {')) + 3);
 const gateTimeoutLine = setupSrc.match(/^SKILL_GATE_HOOK_TIMEOUT=.*$/m)?.[0] ?? 'echo "setup has no SKILL_GATE_HOOK_TIMEOUT line" >&2; exit 9';
 
 let state = '', home = '';
@@ -34,6 +35,7 @@ const settings = () => (fs.existsSync(settingsFile()) ? JSON.parse(fs.readFileSy
 const GATES = {
   skill_routing: 'GSTACK_SKILL_ROUTING UserPromptSubmit "$2/hosts/claude/hooks/skill-route-hook" gstack-skill-route 5 "routing hint"',
   skill_contracts: 'GSTACK_SKILL_CONTRACTS Stop "$2/hosts/claude/hooks/skill-contract-stop-hook" gstack-skill-contract 10 "contract check"',
+  destructive_guard: 'GSTACK_DESTRUCTIVE_GUARD PreToolUse "$2/hosts/claude/hooks/destructive-guard-hook" gstack-destructive-guard 10 "destructive check" \'Bash|PowerShell\'',
   ceo_review_gate: 'GSTACK_CEO_REVIEW_GATE Stop "$2/hosts/claude/hooks/ceo-review-gate-stop" gstack-ceo-review-gate "$SKILL_GATE_HOOK_TIMEOUT" "ceo review gate" ""'
     + ' SubagentStop "$2/hosts/claude/hooks/ceo-review-gate-subagent-stop" ""',
   autoplan_gate: 'GSTACK_AUTOPLAN_GATE Stop "$2/hosts/claude/hooks/autoplan-stop-gate-stop" gstack-autoplan-gate "$SKILL_GATE_HOOK_TIMEOUT" "autoplan gate" ""'
@@ -50,6 +52,7 @@ function gate(mode: string, env: Record<string, string> = {}, noTeam = 0, root =
     'SKILL_ROUTE_BIN="$2/bin/gstack-skill-route"',
     `IS_WINDOWS=0; NO_TEAM_MODE=${noTeam}`,
     'SOURCE_GSTACK_DIR="$2"',
+    bunPathFn,
     gateTimeoutLine,
     gateFn,
     `_skill_hook_gate ${key} "$1" ${GATES[key]}`,
@@ -65,17 +68,22 @@ const registered = (event = 'UserPromptSubmit') => (settings().hooks?.[event] ??
 
 describe('setup: skill hook gates', () => {
   test('flags parse for both switches, and both appear in --help', () => {
-    for (const f of ['--skill-routing)', '--no-skill-routing)', '--skill-routing=*)', '--skill-contracts)', '--no-skill-contracts)', '--skill-contracts=*)']) {
+    for (const f of ['--skill-routing)', '--no-skill-routing)', '--skill-routing=*)', '--skill-contracts)', '--no-skill-contracts)', '--skill-contracts=*)',
+      '--destructive-guard)', '--no-destructive-guard)', '--destructive-guard=*)']) {
       expect(setupSrc).toContain(`    ${f}`);
     }
     expect(setupSrc).toContain('--skill-routing --no-skill-routing --skill-contracts --no-skill-contracts');
     expect(setupSrc).toContain('--skill-routing / --no-skill-routing');
     expect(setupSrc).toContain('--skill-contracts / --no-skill-contracts');
+    expect(setupSrc).toContain('--destructive-guard / --no-destructive-guard');
+    expect(setupSrc).toContain('--destructive-guard --no-destructive-guard');
   });
 
   test('both hooks resolve through _hook_command_path literals (the parse gate and hook-check see them), with KNOWN_HOOKS rows', () => {
     expect(setupSrc).toContain('_hook_command_path hosts/claude/hooks/skill-route-hook ||');
     expect(setupSrc).toContain('_hook_command_path hosts/claude/hooks/skill-contract-stop-hook ||');
+    expect(setupSrc).toContain('_hook_command_path hosts/claude/hooks/destructive-guard-hook ||');
+    expect(settingsHookSrc).toContain('"destructive-guard-hook":   { source: "gstack-destructive-guard", event: "PreToolUse", matcher: "Bash|PowerShell", relpath: "hosts/claude/hooks/destructive-guard-hook" }');
     expect(settingsHookSrc).toContain('"skill-route-hook":         { source: "gstack-skill-route", event: "UserPromptSubmit", matcher: "", relpath: "hosts/claude/hooks/skill-route-hook" }');
     expect(settingsHookSrc).toContain('"skill-contract-stop-hook": { source: "gstack-skill-contract", event: "Stop", matcher: "", relpath: "hosts/claude/hooks/skill-contract-stop-hook" }');
     expect(setupSrc).toMatch(/_skill_hook_gate skill_contracts "\$SKILL_CONTRACTS_MODE" GSTACK_SKILL_CONTRACTS Stop \\\n  "\$SKILL_CONTRACT_HOOK" gstack-skill-contract 10/);
@@ -136,6 +144,37 @@ describe('setup: skill hook gates', () => {
     gate('', {}, 1);
     expect(registered()).toEqual([]);
   });
+
+  test('destructive_guard: on by default as one PreToolUse entry for Bash and PowerShell; an off set earlier is kept', () => {
+    const g = gate('', {}, 0, ROOT, 'destructive_guard');
+    expect(g.out).toContain(`registered PreToolUse hook: destructive check (on via default; turn off: gstack-config set destructive_guard off, or ./setup --no-destructive-guard`);
+    const entries = settings().hooks?.PreToolUse ?? [];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ matcher: 'Bash|PowerShell', _gstack_source: 'gstack-destructive-guard' });
+    expect(entries[0].hooks[0].command).toEndWith('hosts/claude/hooks/destructive-guard-hook');
+    expect(config()).not.toContain('destructive_guard');
+    fs.rmSync(settingsFile());
+    fs.writeFileSync(path.join(state, 'config.yaml'), 'destructive_guard: off\nskill_routing: off\n');
+    expect(gate('', {}, 0, ROOT, 'destructive_guard')).toEqual({ code: 0, out: '' });
+    expect(gate('')).toEqual({ code: 0, out: '' });
+    expect(settings().hooks?.PreToolUse ?? []).toEqual([]);
+    expect(registered()).toEqual([]);
+  });
+
+  test('the on-by-default notice prints once, names every switch it turned on and how to turn each off', () => {
+    const start = setupSrc.indexOf('_HOOKS_NOTICE_MARKER=');
+    const block = setupSrc.slice(start, setupSrc.indexOf('\nfi\n', start) + 4);
+    const run = (on: string) => spawnSync('bash', ['-c', ['log() { printf "%s\\n" "$*"; }', 'QUIET=0', `_HOOKS_ON_BY_DEFAULT="${on}"`, block].join('\n')], {
+      env: { PATH: process.env.PATH ?? '', HOME: home, GSTACK_STATE_ROOT: state }, encoding: 'utf8', timeout: 10_000,
+    });
+    expect(run('').stdout).toBe('');
+    const first = run(' skill_routing destructive_guard');
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain("gstack's helper hooks are now on by default. This run turned on: skill_routing destructive_guard");
+    expect(first.stdout).toContain('Turn one off: gstack-config set <name> off');
+    expect(first.stdout).toContain('--no-skill-contracts, --no-destructive-guard');
+    expect(run(' skill_contracts').stdout).toBe('');
+  });
 });
 
 describe('SWITCH_DEFAULT is the one default (a flip PR changes one line)', () => {
@@ -147,9 +186,9 @@ describe('SWITCH_DEFAULT is the one default (a flip PR changes one line)', () =>
     copy = tmpDir('gstack-switch-default-');
     fs.cpSync(path.join(ROOT, 'lib'), path.join(copy, 'lib'), { recursive: true });
     fs.cpSync(path.join(ROOT, 'hosts', 'claude', 'hooks'), path.join(copy, 'hosts', 'claude', 'hooks'), { recursive: true });
-    for (const f of ['gstack-config', 'gstack-state-root.sh', 'gstack-skill-route']) fs.cpSync(path.join(ROOT, 'bin', f), path.join(copy, 'bin', f));
+    for (const f of ['gstack-config', 'gstack-lock.sh', 'gstack-state-root.sh', 'gstack-skill-route']) fs.cpSync(path.join(ROOT, 'bin', f), path.join(copy, 'bin', f));
     fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(copy, 'node_modules'));
-    skills = skillsDir(['verify']);
+    skills = skillsDir(['build-check']);
     work = tmpDir('gstack-switch-default-work-');
   });
   afterAll(() => { for (const d of [copy, skills, work]) fs.rmSync(d, { recursive: true, force: true }); });
@@ -168,7 +207,7 @@ describe('SWITCH_DEFAULT is the one default (a flip PR changes one line)', () =>
     env: { PATH: process.env.PATH ?? '', HOME: home, GSTACK_STATE_ROOT: state }, encoding: 'utf8', timeout: 30_000,
   });
   const routeAt = (root: string, env: Record<string, string> = {}) => runHook(path.join(root, 'hosts', 'claude', 'hooks', 'skill-route-hook.ts'),
-    JSON.stringify({ session_id: 'sess-d', transcript_path: '/tmp/t.jsonl', cwd: work, hook_event_name: 'UserPromptSubmit', prompt: 'please fix this bug in login' }),
+    JSON.stringify({ session_id: 'sess-d', transcript_path: '/tmp/t.jsonl', cwd: work, hook_event_name: 'UserPromptSubmit', prompt: 'this test fails in login' }),
     hookEnv(state, skills, env));
   const stopAt = (root: string) => {
     const file = path.join(work, 'transcript.jsonl');
@@ -178,7 +217,7 @@ describe('SWITCH_DEFAULT is the one default (a flip PR changes one line)', () =>
       JSON.stringify({ session_id: 'sess-d', transcript_path: file, cwd: work, hook_event_name: 'Stop', stop_hook_active: false }),
       hookEnv(state, skills));
   };
-  const routes = (r: { stdout: string }) => r.stdout !== '' && JSON.parse(r.stdout).hookSpecificOutput.additionalContext.includes('/verify');
+  const routes = (r: { stdout: string }) => r.stdout !== '' && JSON.parse(r.stdout).hookSpecificOutput.additionalContext.includes('/build-check');
   const blocks = (r: { stdout: string }) => r.stdout !== '' && JSON.parse(r.stdout).decision === 'block';
   /** Every reader at root agrees that the switches default to want. */
   function expectReaders(root: string, want: Record<keyof typeof GATES, 'on' | 'off'>): void {
@@ -197,14 +236,19 @@ describe('SWITCH_DEFAULT is the one default (a flip PR changes one line)', () =>
     expect(config()).toBe('');
   }
 
-  test('pin: skill_routing defaults to off today (a flip PR changes lib/skill-route.ts line 41 and this pin)', () => {
-    expect(original.split('\n')[40]).toBe("  skill_routing: 'off',");
-    expect(SWITCH_DEFAULT.skill_routing).toBe('off');
+  test('pin: skill_routing defaults to on today (a flip PR changes lib/skill-route.ts line 47 and this pin)', () => {
+    expect(original.split('\n')[46]).toBe("  skill_routing: 'on',");
+    expect(SWITCH_DEFAULT.skill_routing).toBe('on');
   });
 
-  test('pin: skill_contracts defaults to off today (a flip PR changes lib/skill-route.ts line 42 and this pin)', () => {
-    expect(original.split('\n')[41]).toBe("  skill_contracts: 'off',");
-    expect(SWITCH_DEFAULT.skill_contracts).toBe('off');
+  test('pin: skill_contracts defaults to on today (a flip PR changes lib/skill-route.ts line 48 and this pin)', () => {
+    expect(original.split('\n')[47]).toBe("  skill_contracts: 'on',");
+    expect(SWITCH_DEFAULT.skill_contracts).toBe('on');
+  });
+
+  test('pin: destructive_guard defaults to on today (a flip PR changes lib/skill-route.ts line 49 and this pin)', () => {
+    expect(original.split('\n')[48]).toBe("  destructive_guard: 'on',");
+    expect(SWITCH_DEFAULT.destructive_guard).toBe('on');
   });
 
   test('every reader agrees with SWITCH_DEFAULT: gstack-config, setup, the routing hook and the Stop hook', () => {
@@ -387,13 +431,13 @@ describe('setup: the autoplan_gate switch (GST-1666) registers Stop, and PreTool
 
 describe('setup: both skill gates register the hook timeout lib/skill-gates.ts derives (GST-1615)', () => {
   test('source: one SKILL_GATE_HOOK_TIMEOUT from gstack-skill-gates hook-timeout, passed to both gates', () => {
-    expect(gateTimeoutLine).toBe('SKILL_GATE_HOOK_TIMEOUT="$(bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" "$SOURCE_GSTACK_DIR/bin/gstack-skill-gates" hook-timeout 2>/dev/null || true)"');
+    expect(gateTimeoutLine).toBe('SKILL_GATE_HOOK_TIMEOUT="$(bun --no-env-file --config="${GSTACK_BUN_CONFIG:-/dev/null}" "$(_bun_path "$SOURCE_GSTACK_DIR/bin/gstack-skill-gates")" hook-timeout 2>/dev/null || true)"');
     expect(setupSrc).toContain('"$CEO_REVIEW_GATE_STOP" gstack-ceo-review-gate "$SKILL_GATE_HOOK_TIMEOUT" \\');
     expect(setupSrc).not.toMatch(/gstack-(ceo-review|autoplan)-gate \d/);
   });
 
   test('the setup line evaluates to HOOK_TIMEOUT_S', () => {
-    const r = spawnSync('bash', ['-c', `SOURCE_GSTACK_DIR="$1"\n${gateTimeoutLine}\nprintf %s "$SKILL_GATE_HOOK_TIMEOUT"`, 'gate', ROOT], { env: { PATH: process.env.PATH ?? '', HOME: home }, encoding: 'utf8', timeout: 30_000 });
+    const r = spawnSync('bash', ['-c', `SOURCE_GSTACK_DIR="$1"\n${bunPathFn}${gateTimeoutLine}\nprintf %s "$SKILL_GATE_HOOK_TIMEOUT"`, 'gate', ROOT], { env: { PATH: process.env.PATH ?? '', HOME: home }, encoding: 'utf8', timeout: 30_000 });
     expect(r.stdout).toBe(String(HOOK_TIMEOUT_S));
   });
 });

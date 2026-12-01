@@ -190,6 +190,12 @@ describe("MEDIUM demoted credential-shaped patterns (TENSION-1)", () => {
     );
     expect(f?.tier).toBe("MEDIUM");
   });
+  test("an AQ. Gemini key from Google AI Studio is google.api_key", () => {
+    const f = scan("AQ.Ab" + "c".repeat(40), { repoVisibility: "private" }).findings.find(
+      (x) => x.id === "google.api_key",
+    );
+    expect(f?.tier).toBe("MEDIUM");
+  });
   test("jwt is MEDIUM", () => {
     const jwt = "eyJhbGciOiJ.eyJzdWIiOiI." + "x".repeat(20);
     const f = scan(jwt, { repoVisibility: "private" }).findings.find((x) => x.id === "jwt");
@@ -314,6 +320,8 @@ describe("MEDIUM demoted credential-shaped patterns (TENSION-1)", () => {
       ["    login('it\\'s', password: request.password);", "lib/a.dart"], ['    "user": "a", "password": request.password,', "app.py"],
       // The triple-quote guard is Dart/Python only: a stray ''' in a TS string leaves #3048 as it was.
       ["const s = \"'''\";\n  session: SessionState,", "src/a.ts"],
+      // #4209: a plain assignment of a dotted name reads an attribute; the keyword form below still fires.
+      ["      password = request.password", "app/api/handlers.py"],
     ] as const) expect({ code, file, kv: kv(code, file) }).toEqual({ code, file, kv: false });
     for (const [literal, file] of [
       ["    session: HttpSession,", "deploy/values.yaml"],
@@ -322,7 +330,6 @@ describe("MEDIUM demoted credential-shaped patterns (TENSION-1)", () => {
       [`      "password": "${v}",`, "app/api/handlers.py"],
       [`  password = "${v}"`, "app/config.py"],
       ["      password=request.password,", "app/api/handlers.py"],
-      ["      password = request.password", "app/api/handlers.py"],
       [`CONFIG = """\npassword: ${vIdent}\n"""`, "tests/conftest.py"],
       [`      'password': '${v}',`, "backend/lib/src/handlers/onboarding_handlers.dart"],
       [`  password: "${v}",`, "backend/lib/src/config.dart"],
@@ -403,7 +410,7 @@ describe("MEDIUM demoted credential-shaped patterns (TENSION-1)", () => {
     }
   });
   // #2912 — a line that READS a secret from the environment holds no secret;
-  // it must not fire (and so must not be masked or withhold a /cso source file).
+  // it must not fire (and so must not be masked or withhold a source file).
   test("env.kv skips exact environment reads (#2912)", () => {
     for (const line of [
       'api_key=os.environ["AGENTOPS_API_KEY"]',

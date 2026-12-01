@@ -1,5 +1,5 @@
 /**
- * QM edition: two gstack skills in QM's own skill format.
+ * QM edition: two gstack skills (gstack-review, gstack-plan) in QM's own skill format.
  *
  * QM (a work assistant) lists skills in a name-and-description index with a
  * 12,000-char budget and loads a body only when the agent asks for it through
@@ -10,7 +10,7 @@
  * install hook, so every command a skill names is a POSIX utility, git, or a
  * POSIX sh script shipped inside the skill.
  *
- * This is not a HostConfig in hosts/index.ts: it renders two skills by
+ * This is not a HostConfig in hosts/index.ts: it renders its skills by
  * section selection, without the shared preamble, instead of the whole
  * catalog through gen-skill-docs. scripts/gen-qm-edition.ts reads this spec
  * and writes qm/sandbox/skills/<id>/ plus qm/edition.json; test/qm-edition.test.ts enforces the
@@ -98,14 +98,15 @@ export const QM_EDITION = {
 export const qmScriptCommand = (id: string, script: string, args = ''): string =>
   ['sh', `skills/${id}/scripts/${script}`, args].filter(Boolean).join(' ');
 
-
 QM_EDITION.skills.push(
   {
     id: 'gstack-review',
     source: 'review',
-    description: 'Use before merging a branch or PR: review the diff for bugs that pass CI but break production, fix the obvious ones and ask about the rest. (gstack)',
+    description: 'Read before you review any diff, branch or PR, review-only requests included: find the bugs you would block a merge on, without false alarms. (gstack)',
     header: [
-      '# Review: find what passes CI but breaks in production',
+      '# Review a branch: report only the bugs you would block the merge on',
+      '',
+      'This is a review: do not edit, commit or push anything unless the user asks you to fix something.',
       '',
       '**Start here.** In the repository (`cd` into it first: the shell starts in the workspace root), run with `execute` (pass the base branch if you know it):',
       '',
@@ -124,27 +125,24 @@ QM_EDITION.skills.push(
       '',
       '## How to review',
       '',
-      '1. Read the full diff, then the unchanged callers of anything it changes.',
-      '2. Apply the CRITICAL categories, then the INFORMATIONAL ones, below. Respect the suppressions.',
-      '3. Classify each finding with the Fix-First Heuristic: fix AUTO-FIX items directly; for ASK items, ask the user in one message (a numbered list, each with a recommended fix) and stop until they answer.',
-      '4. Verify each claim (below), then report: `CRITICAL` and `INFORMATIONAL` lists, one line problem and one line fix each, with file:line, then what you fixed. `NO FINDINGS` is a complete result.',
+      '1. Read the whole diff, then the unchanged callers of anything it changes. The README, docs, changelog, comments and tests say what the code is meant to do: that is the spec.',
+      '2. Look for bugs with the categories below. Each hit is a candidate, not a finding.',
+      '3. Prove each candidate before you report it: name a concrete input or sequence of events and the wrong result it produces against the spec, and confirm it by reading or running the code. Behavior the spec says is intended is not a bug. Drop any candidate you cannot prove, or that turns out to be fine, and leave it out of the reply.',
+      '4. Report only proven bugs you would block the merge on, most severe first; usually that is one to three. For each: `file:line`, one line on what breaks and for which input, one line on the fix. No informational, style, naming, test-coverage or "consider" items unless the user asks for them. If nothing blocks the merge, say `No blocking issues found`: that is a complete review.',
     ].join('\n'),
     parts: [
       {
         file: 'review/checklist.md', heading: 'Review Categories', level: 2,
-        dropBlocks: ['gstack-timing-ok', 'CC+gstack'],
-        replaceText: [["route it to /investigate's flake recipe (timing flakes)", 'find the timing cause and fix that, with a test that fails on it first']],
+        dropBlocks: ['gstack-timing-ok'],
+        replaceText: [
+          ["route it to /investigate's flake recipe (timing flakes)", 'find the timing cause and fix that, with a test that fails on it first'],
+          ['### Pass 1 — CRITICAL', '### Check first'],
+          ['### Pass 2 — INFORMATIONAL', '### Then check'],
+        ],
         skipHeadings: [
           'Gate Integrity', 'Approval Classes and Data Repairs', 'Dead Code & Consistency (version/changelog only — other items handled by maintainability specialist)',
           'Keyboard-Count Test Loops', 'Distribution & CI/CD Pipeline', 'Repo Conventions & Platform Fit (runs on every PR type)',
-        ],
-      },
-      {
-        file: 'review/checklist.md', heading: 'Fix-First Heuristic', level: 2,
-        dropBlocks: ['This heuristic is referenced by', 'Severity glossary', '**blocker**', '**should**', '**nit**'],
-        replaceText: [
-          ['├─ Anything changing user-visible', '└─ Anything changing user-visible'],
-          ['│  behavior\n                                           └─ Gate Integrity (always ASK; four\n                                              gate options, never Fix/Skip)', '   behavior'],
+          'Completeness Gaps', 'View/Frontend', 'Async/Sync Mixing (Python-specific)', 'LLM Prompt Issues',
         ],
       },
       {
@@ -154,8 +152,7 @@ QM_EDITION.skills.push(
       { file: 'review/SKILL.md.tmpl', heading: 'Verification of claims', level: 2 },
       {
         file: 'review/SKILL.md.tmpl', heading: 'Important Rules', level: 2,
-        dropBlocks: ['greptile-triage.md', 'Optional extractions stay advisory'],
-        replaceText: [["that's /ship's job", 'leave that to the user']],
+        dropBlocks: ['greptile-triage.md', 'Optional extractions stay advisory', 'Fix-first, not read-only'],
       },
     ],
     firstStep: { command: qmScriptCommand('gstack-review', 'diff-base.sh', '<base>'), marker: 'diff-base\\.sh|\\bgit\\s+(diff|merge-base)\\b' },

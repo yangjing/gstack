@@ -119,6 +119,10 @@ export const RULES: Record<string, RuleMeta> = {
   'video-without-poster': { tier: 'ask', gate: '28b', title: 'a video without poster or a priority hint', fix: 'add them', pageOnly: true },
   'input-state-shift': { tier: 'blocks', gate: '39a', title: 'input states that break: a border that changes width, a focus ring built from border, disabled by opacity alone', fix: 'constant border, outline, shared height, three disabled channels' },
   'control-height': { tier: 'ask', gate: '39b', title: 'control height outside 44 to 52px on a marketing page', fix: 'the number', pageOnly: true },
+  'ease-in-ui': { tier: 'ask', gate: 'motion', title: 'ease-in on a UI transition or animation', fix: 'ease-out, or a strong custom ease-out curve' },
+  'scale-zero-entrance': { tier: 'ask', gate: 'motion', title: 'an entrance that grows from scale(0)', fix: 'start at scale(0.95) with opacity 0' },
+  'ungated-hover-motion': { tier: 'ask', gate: 'motion', title: 'hover motion with no (hover: hover) and (pointer: fine) gate, so a tap triggers it on touch screens', fix: 'move the hover rule under @media (hover: hover) and (pointer: fine)' },
+  'slow-ui-duration': { tier: 'ask', gate: 'motion', title: 'a control transition or animation longer than 300ms (dialogs, drawers, sheets and toasts excepted)', fix: '150 to 250ms' },
   'content-hidden-at-rest': { tier: 'blocks', gate: '62', title: 'a reveal class hiding content until JavaScript runs', fix: 'visible by default; hide only under a .js class, or animate from visible with @starting-style' },
   // ── Assets and access ──
   'emoji-decoration': { tier: 'blocks', gate: '30a', title: 'an emoji standing in for an icon', fix: 'one icon library, custom SVG, or typography' },
@@ -178,6 +182,8 @@ export const RULES: Record<string, RuleMeta> = {
   'note-in-row-weight': { tier: 'ask', gate: 'app', title: 'a note inside a row at the name\'s weight (no icon, no surface of its own, lightness within 0.15 and size 0.9 or more of the name\'s), or a note of three lines or more at 1200px and wider', fix: 'mute the note (a lighter ink and a smaller size than the name), or give it an icon or a callout of its own', render: true, app: true },
   'small-hit-area': { tier: 'ask', gate: 'app', title: 'a control inside a list row under 32px in either dimension at a phone width (480px or less)', fix: 'make the target 32px or more (padding with a negative margin, or an inset ::before) and keep the visible glyph its size', render: true, app: true },
   'section-overflow': { tier: 'ask', gate: 'app', title: 'an element inside the measured section runs past the viewport, or a non-scrolling element overflows its own box', fix: 'let it wrap or shrink (min-width: 0, overflow-wrap: anywhere), or give it a scrolling container', render: true, app: true },
+  'text-clipped': { tier: 'ask', gate: 'app', title: 'with --full-house, an element that clips sideways (overflow-x hidden or clip) paints part of its own text past its edge, as an ellipsis or a cut', fix: 'let the text wrap or shrink to fit the crowded state, give it a shorter form on purpose, or waive an intended truncation', render: true, app: true },
+  'text-overlap': { tier: 'ask', gate: 'app', title: 'with --full-house, the painted text of two elements, neither inside the other, overlaps by over 2px both ways with no opaque surface hiding one', fix: 'put the badge or label in the layout flow, or give each item room at the declared limit', render: true, app: true },
   // ── The lint's own bookkeeping ──
   'waiver': { tier: 'ask', gate: 'waiver', title: 'a waiver the lint refused', fix: 'fix the finding, or waive it with the rule id and a reason about this page' },
   'house-style': { tier: 'polish', gate: 'waiver', title: 'more than three rules waived on one page', fix: 'lock the choices into DESIGN.md so later pages inherit them instead of re-arguing them' },

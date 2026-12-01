@@ -365,7 +365,7 @@ export function seedHermeticRuntimeView(root: string, destination: string): void
   const sourceRoot = fs.realpathSync(root);
   const excluded = new Set(['node_modules', 'test', 'tests']);
   const roots = new Set([
-    'SKILL.md', 'ETHOS.md', 'VERSION', 'package.json', 'bin', 'lib', 'scripts',
+    'SKILL.md', 'ETHOS.md', 'VERSION', 'package.json', 'bin', 'lib', 'scripts', 'crew',
     'browse', 'browser-skills', 'design', 'extension', 'model-overlays', 'agents',
     // On-demand protocol/reference files explicitly read by shipped skills.
     'docs/askuserquestion-split.md', 'docs/askuserquestion-cjk.md',
@@ -464,7 +464,9 @@ export function hermeticSkillsConfigDir(): string {
       path.join(configDir, '.claude.json'),
       JSON.stringify(buildSeedConfig({
         apiKey: process.env.ANTHROPIC_API_KEY ?? process.env.GSTACK_ANTHROPIC_API_KEY,
-        trustedDirs: [repoRoot()],
+        // Claude Code 2.1.326 asks before using an untrusted --add-dir; the
+        // seeded PTY runtime's owned HOME and state root live under runRoot.
+        trustedDirs: [repoRoot(), runRoot],
       }), null, 2),
     );
     const root = repoRoot();

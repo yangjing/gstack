@@ -249,6 +249,10 @@ waiver can answer it.
 | `video-without-poster` | ask | 28b | a video without poster or a priority hint | add them |
 | `input-state-shift` | blocks | 39a | input states that break: a border that changes width, a focus ring built from border, disabled by opacity alone | constant border, outline, shared height, three disabled channels |
 | `control-height` | ask | 39b | control height outside 44 to 52px on a marketing page | the number |
+| `ease-in-ui` | ask | motion | ease-in on a UI transition or animation | ease-out, or a strong custom ease-out curve |
+| `scale-zero-entrance` | ask | motion | an entrance that grows from scale(0) | start at scale(0.95) with opacity 0 |
+| `ungated-hover-motion` | ask | motion | hover motion with no (hover: hover) and (pointer: fine) gate, so a tap triggers it on touch screens | move the hover rule under @media (hover: hover) and (pointer: fine) |
+| `slow-ui-duration` | ask | motion | a control transition or animation longer than 300ms (dialogs, drawers, sheets and toasts excepted) | 150 to 250ms |
 | `content-hidden-at-rest` | blocks | 62 | a reveal class hiding content until JavaScript runs | visible by default; hide only under a .js class, or animate from visible with @starting-style |
 | `emoji-decoration` | blocks | 30a | an emoji standing in for an icon | one icon library, custom SVG, or typography |
 | `two-icon-libraries` | ask | 30b | two icon libraries on one page | one library |
@@ -314,7 +318,7 @@ threw on a page, ask: the page is not a pass until the lint has read it).
 
 ```
 gstack-design-lint --scope app (--url <url> ... | --state-file <states.json>) --within <selector>
-                   [--viewport WxH ...] [--wait-for <selector>] [--waivers <file>] [--json] [--verbose]
+                   [--viewport WxH ...] [--wait-for <selector>] [--waivers <file>] [--full-house] [--json] [--verbose]
 ```
 
 The page and component profiles grade a whole page against hallmark's gates.
@@ -322,8 +326,8 @@ The app profile measures one section of an app screen while it is being
 built, for the spacing defects qm#3186 shipped (two-line rows crowding the next
 row, help copy flush under a list, a status note at full weight inside a row)
 and small hit areas. It is render-only (no static tier, and paths are a usage
-error), reports only its five rules, and the page and component profiles never
-report them. Its scheduler (`lib/design-lint/render-app.ts`) and probes
+error), reports only its five rules (seven with `--full-house`), and the page
+and component profiles never report them. Its scheduler (`lib/design-lint/render-app.ts`) and probes
 (`lib/design-lint/render-probe-app.ts`, installed on
 `window.__gstackLintApp`) are separate from the page tier's, which is
 unchanged.
@@ -351,9 +355,19 @@ unchanged.
 - **Viewports.** 1440x900 and 375x812 by default; `--viewport WxH` (repeatable)
   replaces them. Width 320 to 3840, height 480 to 2400, `^\d{3,4}x\d{3,4}$`;
   anything else exits 3. One page load per state, one measurement per
-  viewport.
-- `--within`, `--viewport`, `--wait-for`, `--waivers` and `--state-file`
-  without `--scope app` exit 3 (`APP_ONLY: <flag> only with --scope app`).
+  viewport. Before each measurement the probe lets the page render a frame at
+  the new size, so its resize and media-query handlers run first.
+- **`--full-house`** adds `text-clipped` and `text-overlap`, for a screen
+  filled to its limits: the most players, the longest names, the widest
+  numbers. Point the URLs at a state that seeds those limits (a fixture route
+  such as `?fixture=full-house`), because an empty screen hides both bugs. It
+  needs `--wait-for` naming a selector that matches only once the crowded state
+  has rendered (the last item, say), since a crowded screen may hold no list;
+  without one it exits 3 (`FULL_HOUSE_NEEDS_WAIT`). It measures horizontal
+  cuts only: text cut off vertically, lines hidden by `line-clamp` and a
+  number that wraps onto a second line are not reported.
+- `--within`, `--viewport`, `--wait-for`, `--waivers`, `--state-file` and
+  `--full-house` without `--scope app` exit 3 (`APP_ONLY: <flag> only with --scope app`).
   `--verbose` is accepted under every scope; under `--scope app` it prints a
   failed probe's stack.
 
@@ -370,6 +384,8 @@ finding a waiver did not answer makes the section open.
 | `note-in-row-weight` | ask | in a list of rows, a note with no icon and no surface of its own, OKLCH lightness within 0.15 of the name's and size 0.9 or more of it; or, at 1200px and wider, a note of three lines or more | mute the note, or give it an icon or a callout |
 | `small-hit-area` | ask | at 480px and narrower, a control inside a list row under 32px in either dimension (an input's label counts toward its box; a link inside a run of text is exempt) | a 32px target that keeps the glyph its size |
 | `section-overflow` | ask | an element inside the section whose right edge passes the viewport (outside any scroller), or a non-scrolling element whose content is wider than its box | wrap or shrink it, or give it a scroller |
+| `text-clipped` | ask | `--full-house` only: an element that hides its horizontal overflow (`overflow-x` hidden or clip, ellipsis included) holds text wider than its box by more than 1px; boxes under 4px and visually hidden text (`clip` or `clip-path`, the screen-reader-only pattern) are skipped, and text inside a nested clipper that already reports counts only toward that box, so an outer box reports only the rest of the text it cuts. The evidence says how much of the text shows | let the text wrap, shrink it to fit, or give the box room for the longest value |
+| `text-overlap` | ask | `--full-house` only: two text runs from different elements (an absolutely or fixed positioned child counts against its parent's own text), whose line boxes (glyph rows trimmed to the line height and cut to any clipping ancestor) overlap by more than 2px in both directions. The pair is skipped only when an opaque surface on one side, at least four times the other run's area and painted above it (positioned, or on its own layer, and topmost at the overlap), hides that run's whole line (a dialog over the page), sits in a fixed overlay (a toast or callout floating over the page), or is a sticky bar. A badge with its own background over part of a score, and text spilling into the next row's background, still report. Up to 50 findings per rule and screen, so waivers can't hide an unwaived one | put the badge or label in the flow beside the text, or reserve space for it |
 
 How it reads the page, with no test hooks (no `data-testid`, no attribute at
 all): a **list** is two or more adjacent siblings of one tag and class list,
@@ -428,6 +444,7 @@ them all:
 | <a id="app-code-state_mismatch"></a>`STATE_MISMATCH` | the state's `expect` selector matched nothing | make the URL load the state it names, or fix `expect` |
 | <a id="app-code-within_no_match"></a>`WITHIN_NO_MATCH` | `--within` matched nothing in the document or any open shadow root | pass the custom element's tag or a selector inside the light DOM |
 | <a id="app-code-closed_shadow"></a>`CLOSED_SHADOW` | a custom element in the section (or, when nothing matched, on the page) renders a closed shadow root: no shadow root, no light DOM, 40px or taller | attach the shadow root with mode "open" in development, or pass a `--within` outside it |
+| <a id="app-code-too_much_text"></a>`TOO_MUCH_TEXT` | with `--full-house`, the section holds over 2000 lines of text, more than `text-overlap` can check | pass a `--within` that holds only the crowded part of the screen, then rerun |
 | <a id="app-code-probe_error"></a>`PROBE_ERROR` | a probe threw or answered in a shape the lint does not know | read the trace file; a page script that redefines DOM APIs breaks the probes |
 | <a id="app-code-asset_missing"></a>`ASSET_MISSING` | a linked stylesheet did not load (a font that did not load is only a `LINT_APP_NOTE`) | fix the stylesheet path or wait for the server, then rerun |
 
@@ -545,7 +562,14 @@ matches (`__title`, `__headline`, `display`) is read as display type unless
 its name is also a label's or a control's, so a 12px uppercase tracked
 `.card__title` is caught by the markup half only when its text is typed in
 capitals. `em-dash-overuse` does not count an en dash between two digits (a
-range).
+range). The four `motion`-gate rules (`ease-in-ui`, `scale-zero-entrance`,
+`ungated-hover-motion`, `slow-ui-duration`) read plain CSS rules only, never
+Tailwind utilities, and skip rules inside a `prefers-reduced-motion: reduce`
+block (`ungated-hover-motion` excepted); `slow-ui-duration` also skips a page
+made with `/design-motion` (one carrying `data-motion-clip`). The checklist's
+other three motion items, a popover scaling from its own center, keyframes on
+something fired rapidly, and motion on a high-frequency action, stay with the
+LLM pass.
 
 ## What is deliberately not ported
 

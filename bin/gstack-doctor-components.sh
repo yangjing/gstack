@@ -4,9 +4,9 @@
 # freshness test is test/doctor-components.test.ts. Sourced by
 # bin/gstack-doctor-check.sh; Bash 3.2 builtins only.
 
-GSTACK_DOCTOR_COMPONENTS="claude codex patch codex-cli browse-bundle browser helpers runtime pins state-root privacy cores revision floor wrapper"
+GSTACK_DOCTOR_COMPONENTS="claude codex zcode kimi patch codex-cli browse-bundle browser helpers runtime pins state-root privacy cores revision floor wrapper"
 GSTACK_DOCTOR_CORE="runtime pins state-root privacy cores revision floor wrapper"
-GSTACK_DOCTOR_HOSTS="claude codex"
+GSTACK_DOCTOR_HOSTS="claude codex zcode kimi"
 GSTACK_DOCTOR_OPTIONAL="codex-cli"
 GSTACK_DOCTOR_SKILLS="autoplan plan-ceo-review plan-eng-review plan-design-review plan-devex-review plan-tune office-hours spec review ship codex browse qa qa-only design-review design-consultation design-html design-motion design-taste devex-review scrape skillify canary benchmark make-pdf diagram pair-agent open-gstack-browser setup-browser-cookies connect-chrome land-and-deploy benchmark-models captain careful ci-audit claude-code context-restore context-save design-shotgun deslop-shared-libs digital-twin document-generate document-release eval-plan freeze gstack-upgrade guard health ios-clean ios-design-review ios-fix ios-qa ios-sync landing-report learn write-skill modernize port retro runaway-stopper setup-deploy setup-gbrain sync-gbrain test-audit ubicloud unfreeze build-check review-voice"
 GSTACK_BROWSER_LAZY_REASON="lazy; gstack-browser-ensure installs on first use"
@@ -21,6 +21,8 @@ gstack_doctor_component_title() {
   case "$1" in
     claude) printf '%s' 'Claude skills' ;;
     codex) printf '%s' 'Codex skills' ;;
+    zcode) printf '%s' 'ZCode skills' ;;
+    kimi) printf '%s' 'Kimi Code skills' ;;
     patch) printf '%s' 'Astra behavioral patch in the Codex render' ;;
     codex-cli) printf '%s' 'Codex CLI (outside voice)' ;;
     browse-bundle) printf '%s' 'browse bundle' ;;
@@ -43,6 +45,8 @@ gstack_doctor_component_kind() {
   case "$1" in
     claude) printf '%s' 'host' ;;
     codex) printf '%s' 'host' ;;
+    zcode) printf '%s' 'host' ;;
+    kimi) printf '%s' 'host' ;;
     patch) printf '%s' 'component' ;;
     codex-cli) printf '%s' 'optional' ;;
     browse-bundle) printf '%s' 'component' ;;

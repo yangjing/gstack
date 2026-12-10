@@ -423,16 +423,19 @@ describe.skipIf(process.platform === 'win32')('./setup skill pack installation, 
     expect(fs.existsSync(path.join(f.skillsDir, 'ios-qa'))).toBe(false);
   }, 120_000);
 
-  test('create_agents_sidecar and create_cursor_sidecar refresh stale fallback preamble-full.md without clobbering host-rewritten renders', () => {
+  test('create_agents_sidecar, create_cursor_sidecar, create_zcode_sidecar and create_kimi_sidecar refresh stale fallback preamble-full.md without clobbering host-rewritten renders', () => {
     const tmp = mktemp('gstack-sidecar-refresh-');
     const src = path.join(tmp, 'src');
     fs.mkdirSync(path.join(src, 'references'), { recursive: true });
     fs.mkdirSync(path.join(src, '.agents', 'skills', 'gstack', 'references'), { recursive: true });
     fs.mkdirSync(path.join(src, '.cursor', 'skills', 'gstack', 'references'), { recursive: true });
+    fs.mkdirSync(path.join(src, '.zcode', 'skills', 'gstack', 'references'), { recursive: true });
+    fs.mkdirSync(path.join(src, '.kimi-code', 'skills', 'gstack', 'references'), { recursive: true });
     fs.writeFileSync(path.join(src, 'references', 'preamble-full.md'), 'NEW CLAUDE FULL (~/.claude/skills/gstack)\n');
     // Stale fallback copies containing ~/.claude/skills/gstack
-    fs.writeFileSync(path.join(src, '.agents', 'skills', 'gstack', 'references', 'preamble-full.md'), 'OLD STALE (~/.claude/skills/gstack)\n');
-    fs.writeFileSync(path.join(src, '.cursor', 'skills', 'gstack', 'references', 'preamble-full.md'), 'OLD STALE (~/.claude/skills/gstack)\n');
+    for (const hostDir of ['.agents/skills', '.cursor/skills', '.zcode/skills', '.kimi-code/skills']) {
+      fs.writeFileSync(path.join(src, hostDir, 'gstack', 'references', 'preamble-full.md'), 'OLD STALE (~/.claude/skills/gstack)\n');
+    }
 
     const setupSrc = fs.readFileSync(path.join(ROOT, 'setup'), 'utf-8');
     const extractFn = (name: string) => {
@@ -441,24 +444,103 @@ describe.skipIf(process.platform === 'win32')('./setup skill pack installation, 
       if (start < 0 || end < 0) throw new Error(`Could not locate ${name}() in setup`);
       return setupSrc.slice(start + 1, end + 2);
     };
-    const helpers = ['_link_or_copy', '_link_runtime_dists', '_sidecar_root_user_owned', '_gstack_generated_header', 'create_agents_sidecar', 'create_cursor_sidecar'].map(extractFn).join('\n');
-    const runSidecars = () => spawnSync('bash', ['-c', `set -euo pipefail\nIS_WINDOWS=0\nSOURCE_GSTACK_DIR="${src}"\n${helpers}\ncreate_agents_sidecar "${src}"\ncreate_cursor_sidecar "${src}"`], {
+    const helpers = ['_link_or_copy', '_link_runtime_dists', '_sidecar_root_user_owned', '_gstack_generated_header', 'create_agents_sidecar', 'create_cursor_sidecar', 'create_zcode_sidecar', 'create_kimi_sidecar'].map(extractFn).join('\n');
+    const runSidecars = () => spawnSync('bash', ['-c', `set -euo pipefail\nIS_WINDOWS=0\nSOURCE_GSTACK_DIR="${src}"\n. "${path.join(ROOT, 'bin', 'gstack-path-spelling.sh')}"\n${helpers}\ncreate_agents_sidecar "${src}"\ncreate_cursor_sidecar "${src}"\ncreate_zcode_sidecar "${src}"\ncreate_kimi_sidecar "${src}"`], {
       encoding: 'utf-8', timeout: 30_000, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmp },
     });
 
     // Stale fallback copies are refreshed
     const r1 = runSidecars();
     expect(r1.status, r1.stdout + r1.stderr).toBe(0);
-    expect(fs.readFileSync(path.join(src, '.agents', 'skills', 'gstack', 'references', 'preamble-full.md'), 'utf-8')).toBe('NEW CLAUDE FULL (~/.claude/skills/gstack)\n');
-    expect(fs.readFileSync(path.join(src, '.cursor', 'skills', 'gstack', 'references', 'preamble-full.md'), 'utf-8')).toBe('NEW CLAUDE FULL (~/.claude/skills/gstack)\n');
+    for (const hostDir of ['.agents/skills', '.cursor/skills', '.zcode/skills', '.kimi-code/skills']) {
+      expect(fs.readFileSync(path.join(src, hostDir, 'gstack', 'references', 'preamble-full.md'), 'utf-8')).toBe('NEW CLAUDE FULL (~/.claude/skills/gstack)\n');
+    }
 
     // Host-rewritten copies (no ~/.claude/skills/gstack) are preserved untouched
-    fs.writeFileSync(path.join(src, '.agents', 'skills', 'gstack', 'references', 'preamble-full.md'), 'CODEX REWRITTEN (~/.codex/skills/gstack)\n');
-    fs.writeFileSync(path.join(src, '.cursor', 'skills', 'gstack', 'references', 'preamble-full.md'), 'CURSOR REWRITTEN (~/.cursor/skills/gstack)\n');
+    fs.writeFileSync(path.join(src, '.agents/skills/gstack/references/preamble-full.md'), 'CODEX REWRITTEN (~/.codex/skills/gstack)\n');
+    fs.writeFileSync(path.join(src, '.cursor/skills/gstack/references/preamble-full.md'), 'CURSOR REWRITTEN (~/.cursor/skills/gstack)\n');
+    fs.writeFileSync(path.join(src, '.zcode/skills/gstack/references/preamble-full.md'), 'ZCODE REWRITTEN (~/.zcode/skills/gstack)\n');
+    fs.writeFileSync(path.join(src, '.kimi-code/skills/gstack/references/preamble-full.md'), 'KIMI REWRITTEN (~/.kimi-code/skills/gstack)\n');
     const r2 = runSidecars();
     expect(r2.status, r2.stdout + r2.stderr).toBe(0);
-    expect(fs.readFileSync(path.join(src, '.agents', 'skills', 'gstack', 'references', 'preamble-full.md'), 'utf-8')).toBe('CODEX REWRITTEN (~/.codex/skills/gstack)\n');
-    expect(fs.readFileSync(path.join(src, '.cursor', 'skills', 'gstack', 'references', 'preamble-full.md'), 'utf-8')).toBe('CURSOR REWRITTEN (~/.cursor/skills/gstack)\n');
+    expect(fs.readFileSync(path.join(src, '.agents/skills/gstack/references/preamble-full.md'), 'utf-8')).toBe('CODEX REWRITTEN (~/.codex/skills/gstack)\n');
+    expect(fs.readFileSync(path.join(src, '.cursor/skills/gstack/references/preamble-full.md'), 'utf-8')).toBe('CURSOR REWRITTEN (~/.cursor/skills/gstack)\n');
+    expect(fs.readFileSync(path.join(src, '.zcode/skills/gstack/references/preamble-full.md'), 'utf-8')).toBe('ZCODE REWRITTEN (~/.zcode/skills/gstack)\n');
+    expect(fs.readFileSync(path.join(src, '.kimi-code/skills/gstack/references/preamble-full.md'), 'utf-8')).toBe('KIMI REWRITTEN (~/.kimi-code/skills/gstack)\n');
+  }, 60_000);
+
+  test('link_zcode_skill_dirs and link_kimi_skill_dirs drop disabled skills and keep enabled ones', () => {
+    const tmp = mktemp('gstack-host-disabled-');
+    const src = path.join(tmp, 'src');
+    const genBanner = [
+      '---',
+      'name: PLACEHOLDER',
+      '---',
+      '<!-- AUTO-GENERATED from review/SKILL.md.tmpl — do not edit directly -->',
+      '<!-- Regenerate: bun run gen:skill-docs -->',
+      'Generated body\n',
+    ].join('\n');
+    // The renders the linkers read; pre-created, so no gen:skill-docs call happens.
+    for (const hostDir of ['.zcode', '.kimi-code']) {
+      for (const s of ['gstack-review', 'gstack-retro']) {
+        fs.mkdirSync(path.join(src, hostDir, 'skills', s), { recursive: true });
+        fs.writeFileSync(path.join(src, hostDir, 'skills', s, 'SKILL.md'), genBanner.replace('PLACEHOLDER', s));
+      }
+    }
+
+    const setupSrc = fs.readFileSync(path.join(ROOT, 'setup'), 'utf-8');
+    const extractFn = (name: string) => {
+      const start = setupSrc.indexOf(`\n${name}() {`);
+      const end = setupSrc.indexOf('\n}\n', start);
+      if (start < 0 || end < 0) throw new Error(`Could not locate ${name}() in setup`);
+      return setupSrc.slice(start + 1, end + 2);
+    };
+    const helpers = ['_link_or_copy', '_owned_for_windows_refresh', '_remove_disabled_host_entry', 'link_zcode_skill_dirs', 'link_kimi_skill_dirs'].map(extractFn).join('\n');
+    const script = (linker: string, dest: string, gstackDir = src) => [
+      'set -euo pipefail',
+      'IS_WINDOWS=0',
+      '_DISABLED_SKILLS=" retro "',
+      `. "${path.join(ROOT, 'bin', 'gstack-skill-packs.sh')}"`,
+      helpers,
+      `mkdir -p "${dest}"`,
+      `${linker} "${gstackDir}" "${dest}"`,
+    ].join('\n');
+
+    for (const [hostDir, linker] of [['.zcode', 'link_zcode_skill_dirs'], ['.kimi-code', 'link_kimi_skill_dirs']] as const) {
+      const dest = path.join(tmp, 'home', hostDir, 'skills');
+      // A previous install left gstack-owned symlinks for both skills.
+      fs.mkdirSync(dest, { recursive: true });
+      for (const s of ['gstack-review', 'gstack-retro']) {
+        fs.symlinkSync(path.join(src, hostDir, 'skills', s), path.join(dest, s));
+      }
+      const r = spawnSync('bash', ['-c', script(linker, dest)], {
+        encoding: 'utf-8', timeout: 30_000, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmp },
+      });
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      // Disabled: the gstack-owned entry is removed (a foreign dir would be kept).
+      expect(fs.existsSync(path.join(dest, 'gstack-retro')), `${linker}: disabled entry`).toBe(false);
+      // Enabled: still linked to the render.
+      expect(fs.lstatSync(path.join(dest, 'gstack-review')).isSymbolicLink(), `${linker}: enabled entry`).toBe(true);
+      expect(fs.realpathSync(path.join(dest, 'gstack-review'))).toBe(fs.realpathSync(path.join(src, hostDir, 'skills', 'gstack-review')));
+    }
+
+    // The in-repo-render fallback the linkers run carries the same render
+    // switches as every other host's linker (disabled skills, plan mode,
+    // operational learnings), and an install where nothing links fails the
+    // arm instead of reporting ready with no skills.
+    expect(setupSrc).toContain('gen:skill-docs --host zcode ${_DISABLED_CSV:+"--disabled-skills=$_DISABLED_CSV"} ${_PLAN_MODE_ARG:+"$_PLAN_MODE_ARG"} ${_OP_LEARN_ARG:+"$_OP_LEARN_ARG"}');
+    expect(setupSrc).toContain('gen:skill-docs --host kimi ${_DISABLED_CSV:+"--disabled-skills=$_DISABLED_CSV"} ${_PLAN_MODE_ARG:+"$_PLAN_MODE_ARG"} ${_OP_LEARN_ARG:+"$_OP_LEARN_ARG"}');
+    const emptySrc = path.join(tmp, 'empty-src');
+    for (const [hostDir, linker] of [['.zcode', 'link_zcode_skill_dirs'], ['.kimi-code', 'link_kimi_skill_dirs']] as const) {
+      fs.mkdirSync(path.join(emptySrc, hostDir, 'skills'), { recursive: true });
+      const dest = path.join(tmp, 'empty-home', hostDir, 'skills');
+      fs.mkdirSync(dest, { recursive: true });
+      const r = spawnSync('bash', ['-c', script(linker, dest, emptySrc)], {
+        encoding: 'utf-8', timeout: 30_000, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmp },
+      });
+      expect(r.status, r.stdout + r.stderr).not.toBe(0);
+      expect(r.stderr).toContain('error: no gstack skills are installed');
+    }
   }, 60_000);
 
   test('migrating browser pack to Core backs up edited connect-chrome/SKILL.md and preserves sibling user files', () => {

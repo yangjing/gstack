@@ -689,7 +689,7 @@ gstack_doctor_check() {
   [ "$CHECK_JSON" -eq 1 ] || echo "required: $_dc_required"
   for id in $GSTACK_DOCTOR_COMPONENTS; do
     case "$id" in
-      claude|codex) _dc_check_host "$id" ;;
+      claude|codex|zcode|kimi) _dc_check_host "$id" ;;
       patch) _dc_check_patch ;;
       codex-cli) _dc_check_codex_cli ;;
       browse-bundle) _dc_check_browse_bundle ;;

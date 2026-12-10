@@ -58,6 +58,7 @@ describe('doctor component table', () => {
       'DOCS="https://github.com/garrytan/gstack/blob/main/docs/troubleshooting.md"; _dc_url() { local _doc _base; _doc=$(gstack_result_doc "$1" 2>/dev/null || echo "docs/troubleshooting.md"); _base="${DOCS%/docs/troubleshooting.md}"; printf "(%s; %s/%s#%s)" "$1" "$_base" "$_doc" "$(gstack_result_anchor "$1")"; }; _dc_url QUEUE_NOT_READY; echo',
       'gstack_doctor_skill_requires no-such-skill; echo "rc=$?"',
       'gstack_doctor_component_kind nope; echo "rc=$?"',
+      'echo "$GSTACK_DOCTOR_HOSTS"',
       'echo "$GSTACK_DOCTOR_CORE"',
     ].join('; '));
     expect(r.status, r.stderr).toBe(0);
@@ -73,6 +74,7 @@ describe('doctor component table', () => {
       '(QUEUE_NOT_READY; https://github.com/garrytan/gstack/blob/main/crew/docs/troubleshooting.md#queue-not-ready)',
       'rc=1',
       'rc=1',
+      DOCTOR_COMPONENTS.filter(c => c.kind === 'host').map(c => c.id).join(' '),
       CORE_IDS.join(' '),
       '',
     ]);

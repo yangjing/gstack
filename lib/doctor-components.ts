@@ -55,6 +55,8 @@ export interface DoctorComponent {
 export const DOCTOR_COMPONENTS: readonly DoctorComponent[] = [
   { id: 'claude', title: 'Claude skills', kind: 'host' },
   { id: 'codex', title: 'Codex skills', kind: 'host' },
+  { id: 'zcode', title: 'ZCode skills', kind: 'host' },
+  { id: 'kimi', title: 'Kimi Code skills', kind: 'host' },
   { id: 'patch', title: 'Astra behavioral patch in the Codex render', kind: 'component' },
   { id: 'codex-cli', title: 'Codex CLI (outside voice)', kind: 'optional' },
   { id: 'browse-bundle', title: 'browse bundle', kind: 'component' },

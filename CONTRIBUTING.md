@@ -1,6 +1,16 @@
 # Contributing to gstack
 
-Thanks for wanting to make gstack better. Whether you're fixing a typo in a skill prompt or building an entirely new workflow, this guide will get you up and running fast.
+Thanks for wanting to make gstack better. Whether you're filing a bug report with a minimal repro, sharing a reference fix, or prototyping a new workflow locally, this guide explains how contributions work and how to get set up fast.
+
+## How contributions work
+
+**Responsiveness is open; the code supply chain is closed.**
+
+- **Issues, minimal repros, and production bug reports are the highest-leverage contributions.** We triage incoming reports quickly and fix real bugs fast.
+- **External pull requests are welcomed as high-signal bug reports, minimal repros, reference implementations, and design proposals — not guaranteed direct merges.** External branches do not run the same internal evaluation suites, long-running stability tests, or security invariants. When an external PR identifies a valid fix, we re-implement it cleanly inside our verified internal pipeline, credit you by handle (`Co-authored-by:` trailer and release notes), and close your reference PR cleanly with a link to the verified fix and release.
+- **Narrow exceptions:** direct merges happen only for explicitly trusted maintainers or small, mechanically verified typo and human-facing documentation fixes after full internal review and CI.
+
+See [Sending a report or a PR](#sending-a-report-or-a-pr) for response goals, what makes a report likely to ship, and how attribution works.
 
 ## Quick start
 
@@ -45,9 +55,15 @@ reflects on what went wrong (CLI errors, wrong approaches, project quirks) and l
 operational learnings to `~/.gstack/projects/{slug}/learnings.jsonl`. Future sessions
 surface these learnings automatically, so gstack gets smarter on your codebase over time.
 
-No setup needed. Learnings are logged automatically. View them with `/learn`.
+No setup needed. Learnings are logged automatically. View them with `/learn`. To turn
+automatic logging off, run `gstack-config set operational_learnings off` (details in
+[docs/troubleshooting.md](docs/troubleshooting.md)); explicit `/learn` entries keep working.
 
 ### The contributor workflow
+
+If you hit a bug, the fastest way to get a fix shipped is to file a focused issue with a
+minimal reproduction and your doctor output (see [Bug report](.github/ISSUE_TEMPLATE/bug_report.md)).
+If you want to prototype and test a fix locally against your own project first:
 
 1. **Use gstack normally** — operational learnings are captured automatically
 2. **Check your learnings:** `/learn` or `ls ~/.gstack/projects/*/learnings.jsonl`
@@ -62,23 +78,28 @@ No setup needed. Learnings are logged automatically. View them with `/learn`.
    links each skill's runtime assets alongside (sections/, templates, checklists — everything except
    SKILL.md, tests, build output, and `.tmpl` sources), and asks your prefix preference.
    Pass `--no-prefix` to skip the prompt and use short names.
-5. **Fix the issue** — your changes are live immediately in this project
-6. **Test by actually using gstack** — do the thing that annoyed you, verify it's fixed
-7. **Open a PR from your fork**
+5. **Prototype the fix** — your changes are live immediately in this project
+6. **Test by actually using gstack** — verify the bug reproduces before your change and works after it
+7. **Open an issue or a reference PR from your fork** with your repro steps and live evidence
 
-This is the best way to contribute: fix gstack while doing your real work, in the
-project where you actually felt the pain.
+We treat external PRs as high-signal bug reports, repros, reference implementations, and
+design proposals. Accepted fixes are re-implemented cleanly inside our verified internal
+pipeline, credited to you (`Co-authored-by:` and release notes), and linked from your
+reference PR when we close it (see [Sending a report or a PR](#sending-a-report-or-a-pr)).
 
 **What CI does on a fork PR.** GitHub never gives a fork PR this repository's
-secrets, so CI runs everything that needs none: the required `free-tests` check
-(the Linux free suite, typecheck, the macOS and Windows gates), Windows
-Smoke, Skill Docs Freshness, Workflow Lint, Version Gate, Quality gate, the
-make-pdf gate, and any path-triggered gates your change touches. E2E Evals
-still builds the CI image from your `Dockerfile.ci` without publishing it, and
-skips its paid eval jobs, which need provider API keys. That skip is expected
-and does not block your PR. It is also not a pass: a maintainer runs the paid
-evals from a branch in this repository before merging. A first-time
-contributor's runs wait for a maintainer to approve them.
+secrets, so CI runs only checks that need none: `free-tests` (the Linux free suite,
+typecheck, and the macOS and Windows checks), Windows Smoke, Skill Docs Freshness,
+Workflow Lint, Version Gate, Quality gate, the make-pdf gate, and any path-triggered
+free checks your change touches. E2E Evals still builds the CI image from your
+`Dockerfile.ci` without publishing it, and skips its paid eval jobs, which need
+provider API keys. A first-time contributor's workflow runs wait for maintainer
+approval. Because external fork branches do not run our internal eval suites,
+long-running stability tests, or security invariants, fork PRs are not merged directly for code or skill
+changes; accepted fixes are re-implemented and verified internally with full attribution,
+and your reference PR is closed cleanly with a link to the shipped fix (narrow exceptions
+apply only to explicitly trusted maintainers or small, mechanically verified typo and
+documentation fixes).
 
 ### Session awareness
 
@@ -362,7 +383,7 @@ Historical measurements from 2026-09-21:
 | Local complete free suite | All 993 files, six workers | 4m 35s |
 | Complete Linux CI | All 993 files, 20 isolated runners | 1m 40s across test steps; 3m 7s including setup and aggregation |
 
-After the 2026-09-29 test audit ([evidence](docs/test-audit-2026-09.md)):
+After the 2026-09-29 test audit ([evidence](docs/archive/test-audit-2026-09.md)):
 
 | Run | Coverage | Elapsed |
 |---|---|---|
@@ -424,9 +445,9 @@ eval files, and misses the strict classifier. No API keys needed.
 - **Aside render wrapper** (`test/aside-render.test.ts`) — Pins the option mapping and generated script of `lib/aside-render.ts` everywhere, and drives both engines hermetically with fake `aside` / `browse` executables (probe classification, the stdout contract, loopback-server policy, failure paths, the timeout kill, engine choice and the mid-run fallback); the live render (PDF + screenshot through a real Aside) runs only where Aside is open and self-skips elsewhere. make-pdf's render gates (`make-pdf/test/e2e/*-gate.test.ts`) and `test/skill-e2e-diagram.test.ts` are engine-agnostic: they run through whichever engine resolves (`browserAvailable()` — Aside, or the browse binary `bun run build:gates` compiles, which is what Linux CI does) and skip only when neither exists.
 - **Render CLI** (`test/gstack-render-cli.test.ts`) — Pins `bin/gstack-render.ts` against a fake daemon (`GSTACK_SKIP_ASIDE=1` + `GSTACK_BROWSE_BIN`): argv guards exit 1 with the usage line, `--help` exits 0, `ENGINE=` first then `OK <path>` then fenced `EVAL` / `PAGE_ERRORS`, `--serve-root` containment, the no-browser first line, and prompt exit after a successful render. `make-pdf/test/cli-exit-codes.test.ts` and `make-pdf/test/setup-smoke.test.ts` pin the `pdf` binary's error-to-exit-code map and `$P setup`'s engine report.
 - **Generator tests** (`test/gen-skill-docs.test.ts`) — Tests the template system: verifies placeholders resolve correctly, output includes value hints for flags (e.g. `-d <N>` not just `-d`), enriched descriptions for key commands (e.g. `is` lists valid states, `press` lists key examples), and that a template's `codex_default_prompt:` frontmatter key reaches the Codex `agents/openai.yaml` `default_prompt` (a template without the key keeps `Use <name> for this task.`) while no host's SKILL.md render carries the key.
-- **Design detector, catalog, and DESIGN.md** (`test/gstack-design-detect.test.ts`, `test/design-detect-contract.test.ts`, `test/design-catalog.test.ts`, `test/design-checklist-sync.test.ts`, `test/design-md.test.ts`, `test/frontend-scope.test.ts`, `test/impeccable-fixtures.test.ts`) — Drive `bin/gstack-design-detect.ts` through the fake engine in `test/fixtures/fake-impeccable.ts` (probe order, the never-execute-a-repository-file rule, the `--changed` target allow-list, `design_detector: off`, analytics lines, output sanitizing), pin the catalog invariants and the generated `review/design-checklist.md`, round-trip the open DESIGN.md reader/writer, and check the real engine captures (`test/fixtures/impeccable-*.json`, engine 0.1.3) against the contract. `test/dom-dump-hygiene.test.ts` runs `lib/dom-dump.js` in a real Chromium page through the built browse binary; it self-skips without the binary and is opt-in outside CI (`GSTACK_DOM_DUMP_HYGIENE=1`).
+- **Design detector, catalog, and DESIGN.md** (`test/gstack-design-detect.test.ts`, `test/design-detect-contract.test.ts`, `test/design-catalog.test.ts`, `test/design-checklist-sync.test.ts`, `test/design-md.test.ts`, `test/frontend-scope.test.ts`, `test/impeccable-fixtures.test.ts`) — Drive `bin/gstack-design-detect.ts` through the fake engine in `test/fixtures/fake-impeccable.ts` (probe order, the never-execute-a-repository-file rule, the `--changed` target allow-list, `design_detector: off`, analytics lines, output sanitizing), pin the catalog invariants and the generated `review/design-checklist.md`, round-trip the open DESIGN.md reader/writer, and check the real engine captures (`test/fixtures/impeccable-*.json`, engine 0.1.3) against the contract. `test/dom-dump-hygiene.test.ts` runs `lib/dom-dump.js` in a real Chromium page directly through Playwright (bypassing the browse daemon); it runs on POSIX whenever Playwright Chromium (or `GSTACK_CHROMIUM_PATH`) is installed and self-skips on Windows or when Chromium is absent.
 - **Tier-alignment invariant** (`test/e2e-tier-alignment.test.ts`) — For every self-gated `test/skill-e2e-*.test.ts` named in a touchfiles dep list, the file's `EVALS_TIER` self-gate must match its declared tier in `E2E_TIERS`. Kills the "inert demotion" class where a test is re-tiered in `touchfiles.ts` but the file still gates on the old tier and keeps running in the wrong lane. Unmapped or mixed-tier files are reported, never silently skipped.
-- **Catalog budget** (`test/catalog-budget.test.ts`) — Caps the aggregate discovery surface: the sum of every skill's frontmatter `name` + `description` (what every host loads at discovery, every session) must stay under 2,290 token-equivalents, with a 260-byte per-skill cap. Counting goes through the shared census in `test/helpers/skill-census.ts` (physical files vs authored skills vs registry entries — three deliberately different counts). Adding a skill? The failure message carries the re-measure + ratchet protocol.
+- **Catalog budget** (`test/catalog-budget.test.ts`) — Caps the aggregate discovery surface: the sum of every skill's frontmatter `name` + `description` (what every host loads at discovery, every session) must stay under 2,176 token-equivalents, with a 260-byte per-skill cap and a 160-character cap on each description (collapsed whitespace), because Claude Code truncates longer descriptions in its skill listing. Counting goes through the shared census in `test/helpers/skill-census.ts` (physical files vs authored skills vs registry entries — three deliberately different counts). Adding a skill? The failure message carries the re-measure + ratchet protocol.
 - **Context-budget ratchet** (`test/context-budget-ratchet.test.ts`) — CI ceilings on the two token ledgers the catalog budget doesn't cover: the always-on full-frontmatter aggregate and each skill's per-invocation eager tokens (SKILL.md + forced-read references), graded against `test/fixtures/context-budget.json` via `lib/context-bill.ts`. New skills fail until they have a ceiling; ceilings for removed skills must be pruned. Legitimate growth or a landed reduction: re-run `bun test/helpers/capture-context-budget.ts` and commit the refreshed fixture in the same commit, so the change is a visible decision in the diff.
 - **Skill-to-bin drift ratchet** (`test/skill-bin-drift.test.ts`) — `scripts/skill-bin-drift.ts` statically reads every gstack bin call in skill templates, carved sections, references and the Claude-host renders (it never executes a bin) and fails with `DRIFT_UNKNOWN_BIN` or `DRIFT_UNKNOWN_FLAG` at file:line when a skill names a bin missing from `bin/` or a flag that bin's parser does not accept. Known misses live in `test/fixtures/skill-bin-drift-allowlist.json`, which only shrinks: a new finding fails, and so does an entry that no longer reproduces. Check one skill with `bun run scripts/skill-bin-drift.ts --skill <name>`; bins with permissive parsers or no usage text are reported, never failed.
 - **Dependency security regressions** (`test/dependency-security.test.ts`) — Run `bun test test/dependency-security.test.ts` to check the resolved `sharp`, `adm-zip`, `qs`, `@hono/node-server` and `hono` version floors, load Sharp, verify ordinary ZIP extraction, and reject extraction through destination-file and destination-directory symlinks. The symlink cases skip Windows. These checks complement the OSV scan; they do not change its existing exceptions.
@@ -826,7 +847,7 @@ When Conductor creates a new workspace, `bin/dev-setup` runs automatically. It d
 
 ## Things to know
 
-- **SKILL.md files are generated.** Edit the `.tmpl` template, not the `.md`. Run `bun run gen:skill-docs` to regenerate. The same run generates `review/design-checklist.md` from `lib/design-catalog.ts` and `lib/dom-dump.js` from `lib/dom-dump-script.ts`: edit those sources, never the generated files (`test/design-checklist-sync.test.ts` fails on drift). Tier 2+ skills also get a generated `sections/preamble.md`, the shared preamble rendered by `scripts/resolvers/preamble-hoist.ts`: change the preamble resolvers, never that file.
+- **SKILL.md files are generated.** Edit the `.tmpl` template, not the `.md`. Run `bun run gen:skill-docs` to regenerate. The same run generates `review/design-checklist.md` from `lib/design-catalog.ts`, `lib/dom-dump.js` from `lib/dom-dump-script.ts` and `docs/context-bill.md` (rendered by `lib/context-bill.ts` from the skill tree and `docs/context-bill-measured.json`): edit those sources, never the generated files (`test/design-checklist-sync.test.ts` and `test/context-bill-doc.test.ts` fail on drift). Tier 2+ skills also get a generated `sections/preamble.md`, the shared preamble rendered by `scripts/resolvers/preamble-hoist.ts`: change the preamble resolvers, never that file.
 - **TODOS.md is the unified backlog.** Organized by skill/component with P0-P4 priorities. `/gstack-ship` auto-detects completed items. All planning/review/retro skills read it for context.
 - **Browse, make-pdf, design, and `lib/` source changes need a rebuild.** If you touch `browse/src/*.ts`, `make-pdf/src/*.ts`, `design/src/*.ts`, or anything under `lib/` (the canonical `claude-bin.ts`, `error-handling.ts`, and `aside-render.ts` the binaries embed, plus `design-catalog.ts`, whose `MOCKUP_NEVER_NAMES` the design binary's mockup prompt embeds; `browse/src` re-exports the first three), run `bun run build`. `./setup` makes the same call on its own: it rebuilds when any of the three binaries is missing or when those sources, `package.json`, or `bun.lock` are newer than the browse binary (`test/setup-needs-build.test.ts` pins the decision).
 - **Dev mode shadows your global install.** Project-local skills take priority over `~/.claude/skills/gstack`. `bin/dev-teardown` restores the global one.
@@ -921,30 +942,38 @@ including the labels and the close reasons, is in [docs/triage.md](docs/triage.m
 
 ## Sending a report or a PR
 
+**Responsiveness is open; the code supply chain is closed.** Issues, minimal repros,
+and production bug reports are the highest-leverage way to contribute to gstack. We
+triage reports quickly and ship verified fixes internally.
+
 gstack is maintained day to day by AI agents working for Garry Tan. They triage issues
-and PRs, rebuild good patches on current main, and land them with the author credited.
-That's why nearly every commit on main reads as Garry's: the agents commit under his
-account, and your credit is a `Co-authored-by:` trailer plus a line in the PR body.
+and PRs, re-implement accepted fixes cleanly on current main inside our verified
+internal pipeline (full tests, eval suites, long-running stability tests, security
+invariants, and release gates), and credit the contributor by handle (`Co-authored-by:` trailer, PR link,
+and release notes). That's why nearly every commit on main reads as Garry's, and why
+a taken external PR usually shows "Closed" rather than "Merged".
 
-**What happens to your PR.** Outside code is treated as untrusted: an agent reads your
-diff as text and never checks it out, runs it or builds it. Then one of three things
-happens.
+**What happens to your PR.** External PRs are welcomed as high-signal bug reports,
+repros, reference implementations, and design proposals — not guaranteed direct merges.
+Outside code is treated as untrusted. We read your diff as text and never check it out,
+run it, or build it directly. Then one of three things happens:
 
-- **Docs for people only** (for example the README) can be merged as
-  they are, after an agent checks every link, command and install step in them against
-  main.
+- **Small, mechanically verified typo or human-facing documentation fixes** (for
+  example the README), or PRs from explicitly trusted maintainers, may be merged
+  directly after full internal review, link/command verification against main, and CI.
 - **A small fix** that is plainly correct, about 40 lines or fewer not counting its
-  tests, is taken even when the gain is small. An agent rebuilds it on current main
-  with you as co-author. We land at most one of these a day.
+  tests, is taken even when the gain is small. We re-implement it cleanly on current
+  main with you credited (`Co-authored-by:` and release notes). We land at most one of
+  these a day.
 - **Everything else**, including anything that runs and any Markdown agents load
   (`SKILL.md` files and their templates, `AGENTS.md`, `CLAUDE.md`, prompts), is
-  rebuilt on main with credit when it passes the test below, and closed with a short
-  note saying why when it doesn't.
+  re-implemented cleanly inside our verified internal pipeline with credit when it
+  passes the criteria below, or closed with a short, clear explanation when it doesn't.
 
-When your change is rebuilt, the agent comments on your PR with a link to what landed
-and closes your PR, so a taken PR usually shows "Closed", not "Merged". In the month
-to 15 November 2026, 4 of the 124 outside PRs opened here were merged as they were,
-and 54 outside contributors were credited as co-authors on commits to main.
+When your change is re-implemented internally, we comment on your PR with a link to
+the verified fix and release and close your reference PR cleanly. In the month to
+15 November 2026, 4 of the 124 outside PRs opened here were merged as they were, and
+54 outside contributors were credited as co-authors on commits to main.
 
 **What makes a report or a PR likely to be taken.**
 
@@ -982,24 +1011,26 @@ rule ([crew/docs/captain.md](crew/docs/captain.md#contributions-from-outside-the
    planned. Take it only when it passes the test in
    [Sending a report or a PR](#sending-a-report-or-a-pr); close the rest with a short,
    kind reason. A case the test doesn't settle goes to the maintainer.
-3. **Merge a docs-only PR for people as it is.** When the PR changes only documentation
-   people read, check every link, command and install step in it against main. If all
-   of them hold, merge it unchanged; if not, say which one fails. Anything that runs,
+3. **Direct-merge only narrow, verified exceptions.** Direct external merges happen
+   only for explicitly trusted maintainers or small, mechanically verified typo and
+   human-facing documentation fixes after checking every link, command, and install
+   step against main and passing full internal review and CI. Anything that runs,
    and any Markdown agents load (`SKILL.md` files and templates, `AGENTS.md`,
-   `CLAUDE.md`, `CREW.md`, prompts), is not docs for this step and is rewritten.
+   `CLAUDE.md`, `CREW.md`, prompts), is always rebuilt internally.
 4. **Rewrite everything else from current main.** The lane writes the change on its own
    branch with its own tests, the repo's gates and a CHANGELOG fragment. No contributor
    commit enters the tree. A plainly correct fix of about 40 lines or fewer (counting
    the fix, not its tests) is taken even when the gain is small, at most one such PR a
-   day. A commit that carries the contributor's lines over
-   unchanged gets a `Co-authored-by:` trailer for them. Fetch their PR head as a ref
-   without checking it out (`git fetch origin +pull/<n>/head:refs/contrib/<n>`; the
-   `+` lets a re-fetch follow a force-push), then run
+   day. Every accepted fix driven by an external PR gets a `Co-authored-by:`
+   trailer for its contributor. Fetch their PR head as a ref without checking it out
+   (`git fetch origin +pull/<n>/head:refs/contrib/<n>`; the `+` lets a re-fetch
+   follow a force-push), then run
    `crew/bin/gstack-coauthor-trailers origin/main..refs/contrib/<n>` to list the
    authors of their commits; its default range holds only your own commits and finds
-   no co-author. A fork's commits can name anyone, so keep only the authors whose
-   lines you carry: drop the rest with `--exclude <email>` when you rerun it with
-   `--message <msgfile>`. Never guess an email: use the identity on their commits.
+   no co-author. A fork's commits can name anyone, so keep only the contributor(s)
+   behind the PR and drop unrelated commit authors with `--exclude <email>` when you
+   rerun it with `--message <msgfile>`. Never guess an email. Use the identity on
+   their commits.
 5. **Credit them in the fix.** The PR body names the original PR and its author in
    the first paragraph and says what differs from their diff. The CHANGELOG fragment
    thanks them by handle.

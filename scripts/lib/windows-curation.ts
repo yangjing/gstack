@@ -51,6 +51,9 @@ const WINDOWS_FRAGILE_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
 // when possible; this list is for environment-/runtime-specific tests where
 // the failure mode is structural rather than detectable via source-file scan.
 export const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string }> = [
+  { file: 'test/port-hardening.test.ts', reason: 'its fixtures need POSIX symlinks, O_NOFOLLOW hard-link checks, raw non-UTF-8 path bytes and newline filenames, none of which windows-latest NTFS checkouts can create; the hardened paths are exercised end to end on Linux and macOS' },
+  { file: 'test/port-parity-gaps.test.ts', reason: 'the plan --verify loop applies LF file-part patches with git apply --index inside a private worktree, which is unproven under windows-latest core.autocrlf; the parity, gaps and verify paths are exercised end to end on Linux and macOS' },
+  { file: 'test/port-verification-hardening.test.ts', reason: 'exercises plan --verify private worktree patch application and POSIX bun --config=/dev/null / linker diagnostic fixtures; the full adversarial suite runs on Linux and macOS' },
   { file: 'test/ship-queue-land-direct.test.ts', reason: 'the same extensionless node gh shim as test/ship-queue-land.test.ts; windows-latest launches the runner\'s gh.exe instead (no GH_TOKEN), so every land case fails (windows-scoped-shard, run 41720760327); land is a controller command run on Linux and macOS' },
   { file: 'test/ship-queue-land.test.ts', reason: 'its gh shim is an extensionless #!/usr/bin/env node script on a colon-joined PATH, which windows-latest cannot launch, so land reaches the real gh (no GH_TOKEN) and every case fails (windows-free-shard 6, run 40824965988); land is a controller command run on Linux and macOS' },
   // Like test/paid-rerun.test.ts (excluded by pattern), it replays a gate capture through the paid lane's --report and --rerun-plan CLI.
@@ -561,6 +564,7 @@ export const KNOWN_WINDOWS_SAFE: Array<{ file: string; reason: string }> = [
     reason: 'E4: runs the generators through Bun argv with the Windows EEXIST emulation preload; no shebang execution' },
   { file: 'test/gstack-config-gbrain-refresh.test.ts', reason: 'E6: runs bin/gstack-config through explicit bash; its gbrain/python3 shims are found by bash PATH lookup, never launched by CreateProcess' },
   { file: 'test/hook-scripts.test.ts', reason: '#3067 PowerShell and NotebookEdit hook coverage: every hook runs through spawnSync("bash", [script]) with the payload on stdin, scratch state lives under os.tmpdir(); its /tmp/ literals are payload strings, never opened; symlink, newline-path and POSIX-PATH cases are skipIf win32' },
+  { file: 'test/careful-derived-scratch.test.ts', reason: 'standalone #5036 derived-scratch suite: runs careful/bin/check-careful.sh through spawnSync("bash", [script]) with stdin payloads; its /tmp/ literals are payload strings, never opened; zsh probe skips when zsh is absent' },
   { file: 'test/gstack-doctor.test.ts', reason: 'runs bin/gstack-doctor and setup --status through explicit bash argv in an os.tmpdir fixture; its bun/codex/claude/probe stubs are found by bash PATH lookup, and expected paths use bash spellings' },
   { file: 'test/gstack-doctor-check.test.ts', reason: 'split from test/gstack-doctor.test.ts: runs bin/gstack-doctor --check through explicit bash argv in the test/helpers/doctor-fixture.ts os.tmpdir fixture; its stubs are found by bash PATH lookup, and expected paths use bash spellings' },
   { file: 'test/gstack-doctor-launch.test.ts', reason: 'split from test/gstack-doctor.test.ts: runs bin/gstack-doctor through explicit bash argv in the test/helpers/doctor-fixture.ts os.tmpdir fixture; Windows bash and platform rows are injected through GSTACK_DOCTOR_PLATFORM, and POSIX-path cases skip on win32' },
@@ -570,6 +574,34 @@ export const KNOWN_WINDOWS_SAFE: Array<{ file: string; reason: string }> = [
   {
     file: 'test/qa-evidence.test.ts',
     reason: 'invokes the production helper through Bun argv and exercises native Windows job cleanup, private file captures and backpressured receipt output',
+  },
+  {
+    file: 'test/e2e-receipt.test.ts',
+    reason: 'invokes bin/gstack-e2e-receipt and the offline Stripe twin demo through Bun argv (never as a shebang) with os.tmpdir fixtures only',
+  },
+  {
+    file: 'test/ci-audit.test.ts',
+    reason: 'invokes bin/gstack-ci-audit through Bun argv (never as a shebang) with os.tmpdir fixtures only; POSIX mode and symlink checks are platform-gated',
+  },
+  {
+    file: 'test/ci-audit-self.test.ts',
+    reason: 'invokes bin/gstack-ci-audit through Bun argv against the committed baseline ratchet and os.tmpdir fixtures only',
+  },
+  {
+    file: 'test/port.test.ts',
+    reason: 'invokes bin/gstack-port through Bun argv (never as a shebang) with os.tmpdir fixtures only; POSIX mode, symlink, and SIGINT process-group checks are platform-gated',
+  },
+  {
+    file: 'test/ci-audit-history.test.ts',
+    reason: 'exercises lib/github-actions-history adaptive bisection, transport retries, disk cache prune, and scripts/lib/ci-history truncation in-process with os.tmpdir fixtures; POSIX mode checks are platform-gated',
+  },
+  {
+    file: 'test/ci-audit-runtime.test.ts',
+    reason: 'exercises runtime CI-00..CI-09 checks, billing CSV reconciliation, and local Bun.serve smoke tests via Bun argv with os.tmpdir fixtures only',
+  },
+  {
+    file: 'test/ci-audit-speed.test.ts',
+    reason: 'exercises deterministic CI-10..CI-14 static/runtime speed checks, measured critical-path ranking, and git shallow-fetch controls in-process with os.tmpdir fixtures only',
   },
   {
     file: 'test/qa-evidence-selection.test.ts',
@@ -656,6 +688,22 @@ export const KNOWN_WINDOWS_SAFE: Array<{ file: string; reason: string }> = [
     // place the hook's return-within-budget assertion meets real Windows
     // process startup.
     reason: '#3103: the hook runs through Bun argv and its gstack-slug stub through runBin (Git Bash on win32); the return-within-budget timing must run on windows-latest',
+  },
+  {
+    file: 'test/salience-allowlist.test.ts',
+    reason: 'bin/ hit is the temp HOME/.claude/skills/gstack/bin/gstack-config fixture; getSalienceAllowlist invokes it through lib/script-invocation.ts (Git Bash on Windows)',
+  },
+  {
+    file: 'test/distill-apply.test.ts',
+    reason: 'runs bin/gstack-distill-apply and its nested bin/gstack-question-preference write through lib/script-invocation.ts (Git Bash on Windows) with os.tmpdir state only',
+  },
+  {
+    file: 'test/failure-excerpt.test.ts',
+    reason: 'bin/ hit is the copied zero-node_modules installed bin/gstack-checks fixture invoked through lib/script-invocation.ts (runScriptSync) with os.tmpdir state only',
+  },
+  {
+    file: 'test/codex-windows-hook-launch.test.ts',
+    reason: 'runs bin/gstack-settings-hook and setup Codex hook launcher through lib/script-invocation.ts (runBashSync) and executes generated commandWindows in native Windows PowerShell',
   },
 ];
 

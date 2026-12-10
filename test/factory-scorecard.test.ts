@@ -11,7 +11,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-  BENCHMARKS, DEFAULTS, classifyGate, collectScorecard, fixtureSource, flakeRecords, fmtHours, gateOutcome, inWindow, parsePlumbingPaths, passCount, percentile, readComments, receiptRounds, renderCsv,
+  BENCHMARKS, DEFAULT_PLUMBING_PATHS, DEFAULTS, NEUTRAL_PLUMBING_PATHS, bisectCost, bisectCostAccounting, classifyGate, collectScorecard, fixtureSource, flakeRecords, fmtHours, gateOutcome, inWindow, parsePlumbingPaths, passCount, percentile, readComments, receiptRounds, renderCsv,
   renderMarkdown, scorecardRows, searchRange, verdictCost, type FixtureFile, type ScorecardOptions,
 } from '../lib/factory-scorecard';
 
@@ -398,6 +398,164 @@ describe('factory-scorecard: self-plumbing PR share', () => {
     const { card, row } = plumbingRow(fx, globs);
     expect(card.plumbing!.prs).toEqual([101, 103]);
     expect(row.value).toBe('67% (2 of 3 merged PRs)');
+  });
+
+  test('neutral release bookkeeping (changelog.d/**, docs/**) is ignored beside plumbing; neutral-only PRs stay non-plumbing', () => {
+    expect(NEUTRAL_PLUMBING_PATHS).toEqual(['changelog.d/**', 'docs/**']);
+    expect(DEFAULT_PLUMBING_PATHS).toContain('bin/gstack-pregate*');
+    expect(DEFAULT_PLUMBING_PATHS).toContain('bin/gstack-review-*');
+    const fx = withFiles({
+      101: [
+        { filename: 'bin/gstack-pregate' },
+        { filename: 'bin/gstack-review-plan' },
+        { filename: 'changelog.d/pregate-fix.md' },
+        { filename: 'docs/pregate.md' },
+      ],
+      102: [
+        { filename: 'docs/guide.md' },
+        { filename: 'changelog.d/docs-only.md' },
+      ],
+      103: [
+        { filename: 'bin/gstack-pregate' },
+        { filename: 'lib/product.ts' },
+        { filename: 'changelog.d/mixed.md' },
+      ],
+    });
+    const { card, row } = plumbingRow(fx, [...DEFAULT_PLUMBING_PATHS]);
+    expect(card.plumbing!.prs).toEqual([101]);
+    expect(row.value).toBe('33% (1 of 3 merged PRs)');
+    // Single-file neutral-only PRs also stay non-plumbing
+    const docsOnly = withFiles({
+      101: [{ filename: 'docs/a/b.md' }],
+      102: [{ filename: 'changelog.d/only.md' }],
+      103: [{ filename: 'scripts/ci.ts' }, { filename: 'changelog.d/ci.md' }],
+    });
+    expect(plumbingRow(docsOnly, ['scripts/**']).card.plumbing!.prs).toEqual([103]);
+  });
+
+  test('bisectCost sums API spend across bisect prefix artifacts and readGateRuns picks it up', () => {
+    const dirA = scratch();
+    const dirB = scratch();
+    const dirUncosted = scratch();
+    fs.writeFileSync(path.join(dirA, 'bisect-prefix.json'), JSON.stringify({
+      schema: 1, kind: 'train-bisect-prefix', cost_usd: 2.35, panels: [{ case: 'a', cost_usd: 2.35 }],
+    }));
+    // Legacy panel-only record without top-level cost_usd
+    fs.writeFileSync(path.join(dirB, 'bisect-prefix.json'), JSON.stringify({
+      schema: 1, kind: 'train-bisect-prefix', panels: [{ case: 'a', cost_usd: 1.1 }, { case: 'b', cost_usd: 0.45 }],
+    }));
+    fs.writeFileSync(path.join(dirUncosted, 'bisect-prefix.json'), JSON.stringify({
+      schema: 1, kind: 'train-bisect-prefix', cost_usd: null, panels: [{ case: 'a', cost_usd: null }],
+    }));
+    const dirExplicitNull = scratch();
+    fs.writeFileSync(path.join(dirExplicitNull, 'bisect-prefix.json'), JSON.stringify({
+      schema: 1, kind: 'train-bisect-prefix', cost_usd: null, panels: [{ case: 'a', cost_usd: 1.5 }, { case: 'b', cost_usd: null }],
+    }));
+    expect(bisectCost([dirA, dirB])).toBe(3.9);
+    expect(bisectCost([dirUncosted])).toBeNull();
+    expect(bisectCost([dirExplicitNull])).toBeNull();
+    expect(bisectCost([dirA, dirExplicitNull])).toBeNull();
+    const fx = fixture();
+    const shaA = 'a'.repeat(40);
+    const shaB = 'b'.repeat(40);
+    const shaC = 'c'.repeat(40);
+    // Run 9004 has no report-verdict artifact in recorded fixture; give it a bisect plan + two matching bisect prefix artifacts.
+    (fx.artifacts ??= {})['9004'] = {
+      'train-bisect-plan': {
+        'bisect.json': JSON.stringify({ schema: 1, nonce: 'n-9004', cases: [{ id: 'x', kind: 'rule' }], prefixes: [shaA, shaB] }),
+      },
+      'gstack-release-record-bisect-aaaaaaaaaaaa': {
+        'bisect-prefix.json': JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaA, cost_usd: 1.75, panels: [{ case: 'x', cost_usd: 1.75 }] }),
+      },
+      'gstack-release-record-bisect-bbbbbbbbbbbb': {
+        'bisect-prefix.json': JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaB, cost_usd: 2.25, panels: [{ case: 'x', cost_usd: 2.25 }] }),
+      },
+    };
+    // Combined verdict + bisect artifacts in one run sum both instead of dropping bisect spend.
+    (fx.artifacts ??= {})['9001'] = {
+      ...(fx.artifacts['9001'] ?? {}),
+      'train-bisect-plan': {
+        'bisect.json': JSON.stringify({ schema: 1, nonce: 'n-9001', cases: [{ id: 'x', kind: 'rule' }], prefixes: [shaC] }),
+      },
+      'gstack-release-record-bisect-cccccccccccc': {
+        'bisect-prefix.json': JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaC, cost_usd: 1.5, panels: [{ case: 'x', cost_usd: 1.5 }] }),
+      },
+    };
+    const card = collectScorecard(fixtureSource(fx, scratch()), options());
+    const run9004 = card.gates.find(g => g.id === 9004)!;
+    expect(run9004.costUsd).toBe(4);
+    expect(run9004.costSource).toBe('artifact');
+    const run9001 = card.gates.find(g => g.id === 9001)!;
+    expect(run9001.costUsd).toBe(32);
+
+    // Reconcile surviving bisect-prefix.json artifacts against train-bisect-plan and surface partial/unknown bisect cost distinctly.
+    const planDir = scratch();
+    fs.writeFileSync(path.join(planDir, 'bisect.json'), JSON.stringify({ schema: 1, nonce: 'n1', cases: [{ id: 'x', kind: 'rule' }], prefixes: [shaA, shaB] }));
+    const prefixDirA = path.join(scratch(), 'gstack-release-record-bisect-aaaaaaaaaaaa');
+    const prefixDirB = path.join(scratch(), 'gstack-release-record-bisect-bbbbbbbbbbbb');
+    const prefixDirCorrupt = path.join(scratch(), 'gstack-release-record-bisect-dddddddddddd');
+    const prefixDirMismatch = path.join(scratch(), 'gstack-release-record-bisect-bbbbbbbbbbbb');
+    const prefixDirDupA = path.join(scratch(), 'gstack-release-record-bisect-aaaaaaaaaaaa');
+    const prefixDirExtra = path.join(scratch(), 'gstack-release-record-bisect-cccccccccccc');
+    for (const d of [prefixDirA, prefixDirB, prefixDirCorrupt, prefixDirMismatch, prefixDirDupA, prefixDirExtra]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(prefixDirA, 'bisect-prefix.json'), JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaA, cost_usd: 1.75, panels: [{ case: 'x', cost_usd: 1.75 }] }));
+    fs.writeFileSync(path.join(prefixDirB, 'bisect-prefix.json'), JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaB, cost_usd: 2.25, panels: [{ case: 'x', cost_usd: 2.25 }] }));
+    fs.writeFileSync(path.join(prefixDirCorrupt, 'bisect-prefix.json'), '{not valid json');
+    fs.writeFileSync(path.join(prefixDirMismatch, 'bisect-prefix.json'), JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaA, cost_usd: 1.75, panels: [{ case: 'x', cost_usd: 1.75 }] }));
+    fs.writeFileSync(path.join(prefixDirDupA, 'bisect-prefix.json'), JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaA, cost_usd: 1.75, panels: [{ case: 'x', cost_usd: 1.75 }] }));
+    fs.writeFileSync(path.join(prefixDirExtra, 'bisect-prefix.json'), JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaC, cost_usd: 5.0, panels: [{ case: 'x', cost_usd: 5.0 }] }));
+
+    expect(bisectCostAccounting([prefixDirA, prefixDirB], [planDir])).toEqual({ status: 'known', costUsd: 4, knownUsd: 4, expectedPrefixes: 2, observedPrefixes: 2 });
+    expect(bisectCostAccounting([prefixDirA], [planDir])).toEqual({ status: 'partial', costUsd: null, knownUsd: 1.75, expectedPrefixes: 2, observedPrefixes: 1 });
+    expect(bisectCostAccounting([], [planDir])).toEqual({ status: 'unknown', costUsd: null, knownUsd: 0, expectedPrefixes: 2, observedPrefixes: 0 });
+    expect(bisectCostAccounting([prefixDirA, prefixDirCorrupt])).toEqual({ status: 'partial', costUsd: null, knownUsd: 1.75, expectedPrefixes: null, observedPrefixes: 2 });
+    // Contradictory dir/record identity, duplicate prefix records, unplanned extra records, and expired/missing plan under requirePlan stay partial without double-counting.
+    expect(bisectCostAccounting([prefixDirA, prefixDirMismatch], [planDir])).toEqual({ status: 'partial', costUsd: null, knownUsd: 1.75, expectedPrefixes: 2, observedPrefixes: 2 });
+    expect(bisectCostAccounting([prefixDirA, prefixDirDupA], [planDir])).toEqual({ status: 'partial', costUsd: null, knownUsd: 1.75, expectedPrefixes: 2, observedPrefixes: 2 });
+    expect(bisectCostAccounting([prefixDirA, prefixDirB, prefixDirExtra], [planDir])).toEqual({ status: 'partial', costUsd: null, knownUsd: 4, expectedPrefixes: 2, observedPrefixes: 3 });
+    expect(bisectCostAccounting([prefixDirA], [], { requirePlan: true })).toEqual({ status: 'partial', costUsd: null, knownUsd: 1.75, expectedPrefixes: null, observedPrefixes: 1 });
+
+    // End-to-end: partial bisect on run 9001 does NOT silently fall back to verdict-only cost; unknown bisect on run 9004 surfaces distinctly.
+    const partialFx = fixture();
+    (partialFx.artifacts ??= {})['9001'] = {
+      ...(partialFx.artifacts['9001'] ?? {}),
+      'train-bisect-plan': {
+        'bisect.json': JSON.stringify({ schema: 1, nonce: 'n1', cases: [{ id: 'x', kind: 'rule' }], prefixes: [shaA, shaB] }),
+      },
+      'gstack-release-record-bisect-aaaaaaaaaaaa': {
+        'bisect-prefix.json': JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaA, cost_usd: 1.5, panels: [{ case: 'x', cost_usd: 1.5 }] }),
+      },
+    };
+    (partialFx.artifacts ??= {})['9004'] = {
+      'train-bisect-plan': {
+        'bisect.json': JSON.stringify({ schema: 1, nonce: 'n2', cases: [{ id: 'x', kind: 'rule' }], prefixes: [shaA, shaB] }),
+      },
+    };
+    const partialCard = collectScorecard(fixtureSource(partialFx, scratch()), options());
+    const partial9001 = partialCard.gates.find(g => g.id === 9001)!;
+    expect(partial9001.costUsd).toBeNull();
+    expect(partial9001.costSource).toBeNull();
+    expect(partial9001.bisectCostStatus).toBe('partial');
+    expect(partial9001.bisectKnownUsd).toBe(1.5);
+    const unknown9004 = partialCard.gates.find(g => g.id === 9004)!;
+    expect(unknown9004.costUsd).toBeNull();
+    expect(unknown9004.bisectCostStatus).toBe('unknown');
+    const partialRows = byId(scorecardRows(partialCard));
+    expect(partialRows.gates).toContain('bisect cost incomplete: 1 partial ($1.50 observed), 1 unknown');
+    expect(partialRows.cost_per_merge).toContain('bisect cost incomplete: 1 partial ($1.50 observed), 1 unknown');
+
+    // Surviving bisect-prefix.json without train-bisect-plan (e.g. after 30-day plan retention expires) stays partial instead of turning known.
+    const expiredPlanFx = fixture();
+    (expiredPlanFx.artifacts ??= {})['9004'] = {
+      'gstack-release-record-bisect-aaaaaaaaaaaa': {
+        'bisect-prefix.json': JSON.stringify({ schema: 1, kind: 'train-bisect-prefix', prefix_sha: shaA, cost_usd: 1.75, panels: [{ case: 'x', cost_usd: 1.75 }] }),
+      },
+    };
+    const expiredCard = collectScorecard(fixtureSource(expiredPlanFx, scratch()), options());
+    const expired9004 = expiredCard.gates.find(g => g.id === 9004)!;
+    expect(expired9004.costUsd).toBeNull();
+    expect(expired9004.bisectCostStatus).toBe('partial');
+    expect(expired9004.bisectKnownUsd).toBe(1.75);
   });
 
   test('zero merged PRs prints n/a; an unreadable files list or merged-PR list marks the row unavailable', () => {

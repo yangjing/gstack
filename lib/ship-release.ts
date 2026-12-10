@@ -15,7 +15,7 @@ import { mergeChangelogs, normalizeChangelog } from './changelog-check';
 import { versionAtRef } from './restamp';
 import { classifyPath } from './review-depth';
 import { matchesAny, resolveBaseBranch } from './ship-policy';
-import { baseHolds, boundedPaths, comparePath, contextPacket, gateEditedPaths, isTestCode, PACKET_SECTION_CAP, readScopedReview, touchedPaths, type BoundedKind, type PatchSides } from './ship-patch';
+import { absorbedByBase, baseHolds, boundedPaths, comparePath, contextPacket, gateEditedPaths, isTestCode, PACKET_SECTION_CAP, readScopedReview, touchedPaths, type BoundedKind, type PatchSides } from './ship-patch';
 import { extractReceipt, heldBy, receiptRuns, runId } from './ship-receipt';
 import { finishRun, readRunRecord } from './ship-run-record';
 import { mechanicalPaths, writeMechanicalRecord } from './ship-mechanical';
@@ -38,7 +38,7 @@ import { buildRunCheck } from './pregate/run-check';
 import { gitPath } from './git-path';
 import { receiptReviewAtHead } from './ship-receipt-depth';
 import { BIN_DIR } from './script-invocation';
-import { bin, carryLane, carryNoneLines, evidenceExempt, firstLine, flagReader, fragmentPath, gh, git, hostedOrigin, laneLine, lanes, mappedLanes, pregateTimeLimit, recordCiTimeout, releasePaths, Report, runLanes, sh, shipPolicy, short, stampedFiles, STEP_TIMEOUT_USAGE, stepBudget, stepTimeoutValid } from './ship-bin-common';
+import { bin, binAsync, carryLane, carryNoneLines, evidenceExempt, firstLine, flagReader, fragmentPath, gh, git, hostedOrigin, laneLine, lanes, mappedLanes, pregateStepTimeoutArgs, pregateTimeLimit, recordCiTimeout, releasePaths, Report, runLanes, sh, shipPolicy, short, stampedFiles, STEP_TIMEOUT_USAGE, stepBudget, stepTimeoutValid } from './ship-bin-common';
 
 export const RELEASE_HELP = `gstack-ship-release — /ship Steps 12 and 15-17 (ship/SKILL.md)
 
@@ -284,10 +284,20 @@ function route(cwd: string, base: string, reviewed: string, reviewedBase: Review
   const parent = reviewedBase?.parent ? reviewedBase.commit : undefined;
   if (reviewedBase !== undefined) {
     const cb = git(cwd, ['merge-base', baseRef, 'HEAD']).stdout.trim();
-    const a = touchedPaths(cwd, reviewedBase.commit, reviewed);
+    let rb = reviewedBase.commit;
+    if (!parent) {
+      const reviewedCommit = git(cwd, ['log', '--first-parent', '--max-count=200', '--format=%H %T', 'HEAD']).stdout
+        .split('\n').map(l => l.trim().split(' ')).find(([, t]) => t === reviewed)?.[0];
+      const actualMb = reviewedCommit ? git(cwd, ['merge-base', baseRef, reviewedCommit]).stdout.trim() : '';
+      if (actualMb && actualMb !== rb && git(cwd, ['merge-base', '--is-ancestor', actualMb, rb]).status === 0) {
+        r.add(`REVIEWED_BASE: ${rb.slice(0, 12)} is ahead of reviewed commit ${reviewedCommit!.slice(0, 12)}'s merge base with ${baseRef}; using merge base ${actualMb.slice(0, 12)}`);
+        rb = actualMb;
+      }
+    }
+    const a = touchedPaths(cwd, rb, reviewed);
     const b = cb ? touchedPaths(cwd, cb, now) : null;
     if (!a || !b) { r.stop(`git could not diff the branch against ${baseRef} (fetch it first): stage 2 is blocked`); return null; }
-    sides = { reviewedBase: reviewedBase.commit, reviewed, currentBase: cb, current: now };
+    sides = { reviewedBase: rb, reviewed, currentBase: cb, current: now };
     touched = new Set([...a, ...b]);
     shipped = b;
   }
@@ -296,7 +306,8 @@ function route(cwd: string, base: string, reviewed: string, reviewedBase: Review
   const onlyShipped = new Set(parent ? [...shipped].filter(p => !changedSet.has(p)) : []);
   const baseSide = new Set<string>();
   for (const p of [...changedSet, ...onlyShipped].sort()) {
-    const verdict = sides ? (!touched.has(p) || (parent && !shipped.has(p) && baseHolds(cwd, sides, p)) ? 'same' : comparePath(cwd, sides, p)) : 'changed';
+    let verdict = sides ? (!touched.has(p) || (parent && !shipped.has(p) && baseHolds(cwd, sides, p)) ? 'same' : comparePath(cwd, sides, p)) : 'changed';
+    if (verdict === 'changed' && sides && !parent && sides.reviewedBase !== sides.currentBase && absorbedByBase(cwd, sides, p)) verdict = 'same';
     if (verdict === 'context' || verdict === 'spliced') baseSide.add(p);
     const metadata = isMetadata(p);
     by[verdict === 'same' || verdict === 'context' ? 'base' : metadata ? 'metadata' : sides && isTestCode(p, opts.testCode) ? 'tests' : classifyPath(p, cwd) === 'docs' && !matchesAny(opts.bookkeeping, p) ? 'docs' : verdict === 'spliced' ? 'context' : 'behavior'].push(p);
@@ -333,11 +344,11 @@ function route(cwd: string, base: string, reviewed: string, reviewedBase: Review
   for (const [p, n] of ruled) r.add(ruledEditLine(p, n));
   for (const x of refusedEdits) r.add(`RULED_EDIT_REFUSED: ${x}`);
   for (const n of edits) r.add(`RULED_NOTE: ${ruledNoteText(n)}${[...ruled.values()].includes(n) ? '' : ' (no RULED_EDIT at this head; not applied)'}`);
-  for (const x of bounded.refused) if (by.behavior.includes(x.path)) r.add(`ROUTE_BOUNDED_REFUSED: ${x.path} ${x.reason} (fix: ${x.fix}; docs/troubleshooting.md#route-bounded-refused)`);
+  for (const x of bounded.refused) if (by.behavior.includes(x.path)) r.add(`ROUTE_BOUNDED_REFUSED: ${x.path} ${x.reason} (fix: ${x.fix}; crew/docs/troubleshooting.md#route-bounded-refused)`);
   for (const p of by.mechanical) r.add(`MECHANICAL: ${p} (${mech.proven[p]})`);
-  for (const x of mech.refused) r.add(`ROUTE_MECHANICAL_REFUSED: ${x.path} ${x.reason} (docs/troubleshooting.md#route-mechanical-refused)`);
+  for (const x of mech.refused) r.add(`ROUTE_MECHANICAL_REFUSED: ${x.path} ${x.reason} (crew/docs/troubleshooting.md#route-mechanical-refused)`);
   for (const p of by.sidecar) r.add(`UID_SIDECAR: ${p} (beside ${uid.proven[p]})`);
-  for (const x of uid.refused) r.add(`ROUTE_SIDECAR_REFUSED: ${x.path} ${x.reason} (docs/troubleshooting.md#route-sidecar-refused)`);
+  for (const x of uid.refused) r.add(`ROUTE_SIDECAR_REFUSED: ${x.path} ${x.reason} (crew/docs/troubleshooting.md#route-sidecar-refused)`);
   for (const p of by.excluded) r.add(`REVIEW_EXCLUDED: ${p} (origin/${base.replace(/^origin\//, '')}'s review_exclude_paths keeps it out of every reviewer's diff; CI still tests it)`);
   if (by.behavior.length) { r.stop(`behavior, tests or build inputs changed since review (${short(by.behavior.sort())}): insert 5–11.5 → 12–14 → 16 before Step 17; plan that Step 9 with gstack-review-plan --post-review, which at the round cap plans one read-only full review of the final head (stage 2.1)`); return null; }
   const kept = by.mechanical.length || by.sidecar.length ? writeMechanicalRecord(cwd, now, mech.proven, uid.proven) : null;
@@ -538,8 +549,9 @@ async function finishStages(argv: readonly string[], cwd: string): Promise<Repor
     const where = gitPath(cwd, 'gstack/pregate-finish-preflight.json');
     if (!where.ok) return r.stop(`the preflight record has no place to go (${where.error}); rerun finish`);
     const out = where.path;
-    const step = stepBudget(cwd, base, flag('--step-timeout'));
-    const pg = bin(cwd, 'gstack-pregate', ['--allow-repo-commands', '--base', base, '--stage', 'preflight', '--out', out], step.seconds * 1000);
+    const stepTimeout = flag('--step-timeout');
+    const step = stepBudget(cwd, base, stepTimeout);
+    const pg = await binAsync(cwd, 'gstack-pregate', ['--allow-repo-commands', '--base', base, '--stage', 'preflight', '--out', out, ...pregateStepTimeoutArgs(cwd, base, step, stepTimeout)], step.seconds * 1000, { parentGuard: true, maxBytes: 64 * 1024 * 1024 });
     if (pg.timedOut) { const t = pregateTimeLimit("finish's pregate preflight on the stamped tree", step, pg, base, 'rerun finish', false); r.add(t.line); return r.stop(t.stop); }
     const verdict = /^PREGATE: (.+?) tree=/m.exec(pg.stdout + pg.stderr)?.[1] ?? `unreadable (exit ${pg.status})`;
     r.add(`PREGATE: preflight ${verdict} on the stamped tree (the tests stage runs in accept, carried from CI)`);
@@ -551,8 +563,9 @@ async function finishStages(argv: readonly string[], cwd: string): Promise<Repor
   else {
     const policy = lanesOnlyHeadPolicy(cwd, base);
     if (policy.line) r.add(policy.line);
-    const step = stepBudget(cwd, base, flag('--step-timeout'));
-    const pg = bin(cwd, 'gstack-pregate', ['--allow-repo-commands', '--base', base, ...(policy.head ? ['--policy-from', 'head'] : [])], step.seconds * 1000);
+    const stepTimeout = flag('--step-timeout');
+    const step = stepBudget(cwd, base, stepTimeout);
+    const pg = await binAsync(cwd, 'gstack-pregate', ['--allow-repo-commands', '--base', base, ...(policy.head ? ['--policy-from', 'head'] : []), ...pregateStepTimeoutArgs(cwd, base, step, stepTimeout)], step.seconds * 1000, { parentGuard: true, maxBytes: 64 * 1024 * 1024 });
     if (pg.timedOut) { const t = pregateTimeLimit("finish's pregate on the stamped tree", step, pg, base, 'rerun finish'); r.add(t.line); return r.stop(t.stop); }
     const verdict = /^PREGATE: (.+?) tree=/m.exec(pg.stdout + pg.stderr)?.[1] ?? `unreadable (exit ${pg.status})`;
     r.add(`PREGATE: ${verdict} (rerun on the stamped tree)`);
@@ -610,8 +623,9 @@ export async function accept(argv: readonly string[], cwd: string): Promise<Repo
   }
   const policy = lanesOnlyHeadPolicy(cwd, base);
   if (policy.line) r.add(policy.line);
-  const step = stepBudget(cwd, base, flag('--step-timeout'));
-  const pg = bin(cwd, 'gstack-pregate', ['--allow-repo-commands', '--base', base, ...(policy.head ? ['--policy-from', 'head'] : [])], step.seconds * 1000);
+  const stepTimeout = flag('--step-timeout');
+  const step = stepBudget(cwd, base, stepTimeout);
+  const pg = await binAsync(cwd, 'gstack-pregate', ['--allow-repo-commands', '--base', base, ...(policy.head ? ['--policy-from', 'head'] : []), ...pregateStepTimeoutArgs(cwd, base, step, stepTimeout)], step.seconds * 1000, { parentGuard: true, maxBytes: 64 * 1024 * 1024 });
   if (pg.timedOut) { const t = pregateTimeLimit("accept's pregate on the final tree", step, pg, base, 'rerun accept'); r.add(t.line); return r.stop(t.stop); }
   const out = pg.stdout + pg.stderr;
   const verdict = /^PREGATE: (.+?) tree=/m.exec(out)?.[1] ?? `unreadable (exit ${pg.status})`;
@@ -631,7 +645,7 @@ export async function accept(argv: readonly string[], cwd: string): Promise<Repo
  * final, so a stale golden, a size ratchet or a type error fails here instead of a CI round. A pass recorded at HEAD's
  * exact tree by this step or by finish's preflight (both under .git, which no commit can carry) is reused, never rerun.
  */
-function prepushGuards(cwd: string, branch: string, base: string | undefined, stepTimeout: string | undefined): { line: string; stop?: string; code?: PushFailure } {
+async function prepushGuards(cwd: string, branch: string, base: string | undefined, stepTimeout: string | undefined): Promise<{ line: string; stop?: string; code?: PushFailure }> {
   const [guards, preflight] = ['pregate-guards.json', 'pregate-finish-preflight.json'].map(n => gitPath(cwd, `gstack/${n}`));
   if (!guards!.ok || !preflight!.ok) return { line: 'GUARDS: not run (no git directory path for their record)', stop: `${[guards, preflight].map(g => (g!.ok ? '' : g!.error)).find(Boolean)}: rerun push` };
   const tree = git(cwd, ['rev-parse', 'HEAD^{tree}']).stdout.trim();
@@ -645,7 +659,7 @@ function prepushGuards(cwd: string, branch: string, base: string | undefined, st
   fs.rmSync(out, { force: true });
   const policyBase = resolveBaseBranch(cwd, base);
   const step = stepBudget(cwd, policyBase, stepTimeout);
-  const pg = bin(cwd, 'gstack-pregate', ['--stage', 'guards', '--allow-repo-commands', '--json', '--out', out, ...(base ? ['--base', base] : [])], step.seconds * 1000);
+  const pg = await binAsync(cwd, 'gstack-pregate', ['--stage', 'guards', '--allow-repo-commands', '--json', '--out', out, ...(base ? ['--base', base] : []), ...pregateStepTimeoutArgs(cwd, policyBase, step, stepTimeout)], step.seconds * 1000, { parentGuard: true, maxBytes: 64 * 1024 * 1024 });
   if (pg.timedOut) { const t = pregateTimeLimit("the pre-push guards' pregate", step, pg, policyBase, 'rerun push', false); return { line: t.line, stop: t.stop }; }
   let res: { status?: string; verdict?: string; tree?: string; code?: string; detail?: string; fix?: string; checks?: { id: string; status: string; detail?: string; fix?: string }[] } = {};
   try { res = JSON.parse(pg.stdout.trim().split('\n').pop() ?? ''); } catch { /* unreadable: stops below */ }
@@ -666,12 +680,12 @@ function prepushGuards(cwd: string, branch: string, base: string | undefined, st
 export type PushFailure = 'PUSH_REFUSED' | 'PUSH_REJECTED' | 'PUSH_GIT_FAILED';
 export const pushFailedLine = (code: PushFailure) => `PUSH: failed reason=${code}`;
 
-export function push(argv: readonly string[], cwd: string): Report {
+export async function push(argv: readonly string[], cwd: string): Promise<Report> {
   const r = new Report();
-  return r.add(pushOnce(argv, cwd, r));
+  return r.add(await pushOnce(argv, cwd, r));
 }
 
-function pushOnce(argv: readonly string[], cwd: string, r: Report): string {
+async function pushOnce(argv: readonly string[], cwd: string, r: Report): Promise<string> {
   const { flag, has } = flagReader(argv);
   const refuse = (what: string, code: PushFailure = 'PUSH_REFUSED') => { r.stop(what); return pushFailedLine(code); };
   const branch = git(cwd, ['branch', '--show-current']).stdout.trim();
@@ -702,7 +716,7 @@ function pushOnce(argv: readonly string[], cwd: string, r: Report): string {
     r.add(`SECRETS: ${verdict} (early push)`);
     if (scan.status !== 0 || !/^(pass|warn)/.test(verdict)) return refuse(`the secrets scan did not pass before the early push (${firstLine(scan.stderr) || verdict}): remove the finding from the commits, then rerun push --early`);
   }
-  const guards = prepushGuards(cwd, branch, flag('--base'), flag('--step-timeout'));
+  const guards = await prepushGuards(cwd, branch, flag('--base'), flag('--step-timeout'));
   r.add(guards.line);
   if (guards.stop) return refuse(guards.stop, guards.code);
   const local = git(cwd, ['rev-parse', 'HEAD']).stdout.trim();
@@ -740,7 +754,7 @@ export async function release(argv: readonly string[], cwd: string): Promise<{ t
   if (has('--step-timeout') && cmd === 'version') return usage('--step-timeout applies to finish, accept and push');
   if (has('--step-timeout') && !stepTimeoutValid(flag('--step-timeout'))) return usage(STEP_TIMEOUT_USAGE);
   if (cmd === 'finish' && (!flag('--reviewed-tree') || !flag('--docs-post'))) return usage('finish needs --reviewed-tree <the tree saved before Step 12> and --docs-post <Step 14.5\'s post-audit snapshot>');
-  const r = cmd === 'version' ? version(rest, cwd) : cmd === 'finish' ? await finish(rest, cwd) : cmd === 'push' ? push(rest, cwd) : cmd === 'accept' ? await accept(rest, cwd) : null;
+  const r = cmd === 'version' ? version(rest, cwd) : cmd === 'finish' ? await finish(rest, cwd) : cmd === 'push' ? await push(rest, cwd) : cmd === 'accept' ? await accept(rest, cwd) : null;
   if (!r) return usage(`unknown command ${cmd}; run gstack-ship-release --help`);
   return { text: r.render(), exit: r.exit };
 }

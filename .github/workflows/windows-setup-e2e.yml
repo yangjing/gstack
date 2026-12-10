@@ -98,6 +98,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # oven-sh/bun#49261 / #30376: cover both direct workflow installs and
+  # ./setup / setup.ps1 production installs inside fresh clones.
+  BUN_CONFIG_HTTP_IDLE_TIMEOUT: '30'
+
 jobs:
   # Trunk Dynamic CI, LEARNING ONLY (GST-1847; free-tests.yml has the full
   # rationale). Trunk records whether it would have run or skipped windows-setup and held-install-journey
@@ -121,7 +126,7 @@ jobs:
         if: env.TRUNK_API_TOKEN != ''
         timeout-minutes: 3
         continue-on-error: true
-        uses: trunk-io/dynamic-ci@09739668b8d766d05e3dbf6f3eb0159da6597aaf # v0.1.12
+        uses: trunk-io/dynamic-ci@4b18b7fc95c1ebbdb6474c7268a62030538be8ef # v0.1.13
         env:
           TRUNK_DISABLE_TELEMETRY: 'true'
         with:

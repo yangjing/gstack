@@ -4,8 +4,8 @@
 multi-agent wave kept paying remote gates to find (stale generated files, a
 scratch script at the repo root, a nightly-only test still asserting an old
 constant, a Windows-only change merged with its lane unrun, a `| tail`-hidden
-failure). Plan: `docs/designs/MULTI_AGENT_WAVE_2026_10_10.md` C4, C6, C8.
-Result codes: [docs/troubleshooting.md](troubleshooting.md#pre-gate-generated-file-registry-gstack-pregate-issue-links).
+failure). Plan: `docs/archive/MULTI_AGENT_WAVE_2026_10_10.md` C4, C6, C8.
+Result codes: [docs/troubleshooting.md](../crew/docs/troubleshooting.md#pre-gate-generated-file-registry-gstack-pregate-issue-links).
 
 Three bins, all over `lib/`:
 
@@ -31,7 +31,7 @@ when the base has none): a new `dependencies` glob with at least one test, or
 more tests on a glob the trusted policy already maps. A removed or shrunk glob,
 a new `[]` declaration, or any other key that differs (runner, guards, warn,
 allowlist, timeouts, the remote gate, ...) refuses the run with
-[`PREGATE_HEAD_POLICY_LOOSENS`](troubleshooting.md#pregate-head-policy-loosens).
+[`PREGATE_HEAD_POLICY_LOOSENS`](../crew/docs/troubleshooting.md#pregate-head-policy-loosens).
 A branch behind its base is measured from the copy at its merge base and runs
 the base tip's policy plus its additions. With no trusted policy at all, the
 head file is a bootstrap and runs as written. `.gstack/generated.json` is still
@@ -39,7 +39,7 @@ read from the branch under `--policy-from head`. So an allowlist entry or a
 `[]` declaration a branch adds counts only once it is on the base, and a lane it
 adds counts on the base policy only once it lands; `PREGATE_NO_LANE`'s fix line
 says so when the branch edits the file
-([troubleshooting](troubleshooting.md#pregate-no-lane-own-policy)).
+([troubleshooting](../crew/docs/troubleshooting.md#pregate-no-lane-own-policy)).
 <a id="accept-head-policy"></a>/gstack-ship's reruns on the final tree (`gstack-ship-release accept`, and `finish`
 when it reruns the whole pregate on the stamped tree) choose the policy themselves
 (GST-1595). When the branch's `pregate.json` differs from the copy it forked from
@@ -104,8 +104,8 @@ the byte-pinned `/gstack-ship` renders in `test/fixtures/golden/`).
 | `sealed` | sealed or eval output that must never reach a public destination; read by the pre-push hook and `gstack-pregate sealed` (see [sealed output](#sealed)) |
 | `price_file` | repo-relative path of the paid gate's call-plan data file (`GSTACK_EVAL_CALLS v1`); `gstack-eval-plan price-gate` prices from it and never executes anything ([docs/eval-calls.md](eval-calls.md)) |
 | `stall_timeout_s` | seconds a test command may print nothing while using under a tenth of one CPU before its process group is killed and the check is `incomplete` (`PREGATE_STALLED`); default 300, `0` disables; `--stall-timeout` overrides; the `--remote` gate is exempt (see [supervision](#supervision)) |
-| `timeout_s` | seconds each runner process may take (the unit-file group, each serial file, each guard without its own `timeout_s`, and the remote gate's deadline) when `--timeout` is not passed; 1 to 3600, default 600. `gstack-ship-preflight` forwards its own `--timeout`; without it, and in the `finish` fallback, this is how a repo with long lanes sets theirs. The whole pregate run under a /gstack-ship step has a separate budget, `step_timeout_s` below |
-| `step_timeout_s` | seconds the whole pregate run under one /gstack-ship step may take, every check and lane together (`gstack-ship-preflight` Step 5; `gstack-ship-release` `finish`, `accept` and `push`), when that command's `--step-timeout` is not passed; 1 to 86400, default 3600. Read from the base branch only; pregate itself never uses it. A run stopped at it prints `PREGATE: time limit hit` (see [the step budget](#step-timeout)) |
+| `timeout_s` | seconds each runner process may take (the unit-file group, each serial file, each guard without its own `timeout_s`, and the remote gate's deadline) when `--timeout` is not passed; 1 to 3600, default 600 (`--step-timeout`, or a trusted base `step_timeout_s` above it, replaces the default; see [supervision](#supervision)). `gstack-ship-preflight` forwards its own `--timeout`; without it, and in the `finish` fallback, this is how a repo with long lanes sets theirs. The whole pregate run under a /gstack-ship step has a separate budget, `step_timeout_s` below |
+| `step_timeout_s` | seconds the whole pregate run under one /gstack-ship step may take, every check and lane together (`gstack-ship-preflight` Step 5; `gstack-ship-release` `finish`, `accept` and `push`), when that command's `--step-timeout` is not passed; 1 to 86400, default 3600. Read from the base branch only; pregate itself uses it only as the per-runner timeout of a local run when the base policy sets no `timeout_s`, `--timeout` and `--step-timeout` are not passed, and it exceeds 600 s. A run stopped at it prints `PREGATE: time limit hit` (see [the step budget](#step-timeout)) |
 | `remote_gate` | the repo's remote test gate command; under 8 cores the local test tier becomes a `requires-remote` obligation naming it, and `--remote` runs it (see [remote gate](#remote-gate)) |
 | `run_profiles` | a map from each profile name to `{ workflow, events, jobs, artifact, max_age_hours?, os?, skippable?, tree_log_step? }`: the GitHub Actions runs `clear --run` verifies as evidence on the identical tree; a profile named after a lane (`free-tests.yml/macos-named-regressions`) clears that lane (see [run evidence](#run-evidence)). `--from-run` and the reuse job verify runs against them too ([from-run](#from-run), [CI reuse](#ci-reuse)) |
 | `remote_gate_runs` | `{ profiles, inventory, skipped? }`: the run profiles that together clear `pregate.json/remote_gate`, the command that prints the remote gate's test files, one per line, which their runs must cover, and an optional command that prints which selected files the gate itself never runs (see [run evidence](#run-evidence)) |
@@ -195,7 +195,7 @@ The list lives in its own file, not in `pregate.json`, because older pregate rea
 
 ```
 gstack-pregate [--stage preflight|tests|guards|all] [--only <check,..>] [--allow-repo-commands] [--policy-from base|head]
-               [--timeout <s>] [--stall-timeout <s>] [--remote --spend-cap <usd>] [--run <id>] [--from-run <id|url>] [--no-ci-carry] [--explain] [--json]
+               [--timeout <s>] [--step-timeout <s>] [--stall-timeout <s>] [--remote --spend-cap <usd>] [--run <id>] [--from-run <id|url>] [--no-ci-carry] [--explain] [--json]
 gstack-pregate verify | clear --remote <workflow.yml/job> --run-url <url> | lanes | validate | init
 ```
 
@@ -386,7 +386,25 @@ Two stages with separate clocks, both printed:
   the tests of each remaining non-Markdown file that mentions its name
   without the final extension anywhere (`alpha.test`, `test_alpha`:
   a path with or without the extension, or a dotted module), such as a curation list (`files naming it run: …`), and fails closed when
-  such a file has no test (`still named by …, which no test covers`). A removed
+  such a file has no test (`still named by …, which no test covers`). A
+  runner config that invokes the removed test directly — a `package.json`
+  `scripts` string value (including JSON Unicode escapes, or an
+  unreadable/malformed `package.json`), executable lines of a Makefile
+  (`Makefile`, `makefile`, `GNUmakefile`, or `*.mk`), or non-comment,
+  non-`on:` sections of a GitHub Actions workflow under `.github/workflows/`
+  (`.yml`/`.yaml`) — always fails closed (`still named by …, a runner config`)
+  even when a test or generator covers that config file, because version,
+  format, wiring, or regen checks do not run that script, target, or workflow
+  step; remove the stale reference, or declare `[]` in `dependencies` covering
+  the removed test path when no remaining test maps it (`package.json` mentions
+  only in non-script fields such as `files`, `exports`, or `description`,
+  Makefile comments, and workflow comments or `on:` trigger filters keep the
+  ordinary namer rule; #3537). A
+  Markdown file counts only when a rendered link points to the test (`[alpha](../test/alpha.test.js)`,
+  a `[label]: …` definition, or an HTML `href`/`src`, ignoring code spans and fences), resolved against
+  its own directory (or the repository root for a leading `/`, stripping trailing `:line` ranges and
+  rejecting paths that escape the repository): the tests that read that doc, such as a link checker,
+  run too, while bare mentions, external URLs, and linking docs no test reads neither run nor refuse (#3538). A removed
   test that a remaining test already selects (through a `dependencies` entry, or a
   test that names its path) runs those files' tests too and fails closed the
   same way. A `dependencies` key in `.gstack/pregate.json`, or a listed test
@@ -506,8 +524,8 @@ Two stages with separate clocks, both printed:
   the project's `engines.bun` (the row prints `runtime: bun <v> from <dir>`),
   so a Capy host's older image Bun cannot flip the verdict.
 - Every test-tier command (the lanes runner, each guard, the `--remote` gate)
-  runs supervised: see [supervision](#supervision). `--timeout` (else the
-  policy's `timeout_s`, else 600 s) bounds each runner process (the unit-file
+  runs supervised: see [supervision](#supervision). `--timeout` (else `--step-timeout`, else the
+  policy's `timeout_s`, else a larger trusted base `step_timeout_s` on a local run, else 600 s) bounds each runner process (the unit-file
   group, each serial file, each guard without its own `timeout_s`), not their total; the stall timeout catches a hung or
   silent one sooner.
 - Under 8 cores, a `remote_gate` in the active policy or a remote `test_backend`
@@ -617,15 +635,15 @@ test-tier command:
   gate that waits on CI is quiet by design, so only its timeout bounds it, and
   its heartbeats add `; last output: <the gate's last line>`;
 - is killed as **timed out** when that runner process reaches its timeout
-  (`--timeout <s>`, else `timeout_s`, else 600; per runner process, so many
+  (`--timeout <s>`, else `--step-timeout <s>`, else `timeout_s`, else a trusted base `step_timeout_s` above 600 on a local run, else 600; per runner process, so many
   serial files that each fit still pass): the check is `incomplete`, its detail
-  names which of the three set the timeout, and the next serial file still runs.
+  names which of these set the timeout, and the next serial file still runs.
 
 A stall or timeout kill is SIGTERM to the process group of every tree member,
 then SIGKILL to the same groups after 5 s (a group that ignores SIGTERM still
 dies, and a worker in its own session is not left running). After a normal exit
-only the command's own group is killed. SIGINT or SIGTERM to `gstack-pregate`
-itself SIGKILLs every running tree, writes no `pregate.json` and exits 130 or 143. Windows has no
+only the command's own group is killed. SIGINT, SIGTERM or SIGHUP to `gstack-pregate`
+itself (or a closed output pipe, or the exit of a parent that launched it with the parent-lifetime guard, as `gstack-ship-preflight` and `gstack-ship-release` do) sends SIGTERM to every running tree, SIGKILLs survivors after 1 s, writes no `pregate.json` and exits 130, 143 or 129. Windows has no
 process groups here: the kill is `taskkill /T /F` on the shell's tree, which
 misses a descendant that was reparented or started detached.
 
@@ -679,7 +697,7 @@ run, `pregate.json/remote_gate` (the declared command) or
 `<state root>/projects/<slug>/pregate/remote-files/` and named by its content,
 writes the selected files to `~/.pregate-files.txt` on the VM and the runner
 reads them from there; the list never goes on the command line, which reaches
-the VM as one argument, see [arg-limit](troubleshooting.md#arg-limit)). Without either, the tier runs locally under
+the VM as one argument, see [arg-limit](../crew/docs/troubleshooting.md#arg-limit)). Without either, the tier runs locally under
 the supervision above. Close the obligation one of four ways:
 
 - by default, when the base declares `remote_gate_runs`, let CI clear it: the
@@ -824,7 +842,7 @@ gstack's own example: `.gstack/pregate.json` declares
 `UBICLOUD_API_KEY` and `UBI_OWNER` set the script runs the selected files on one Ubicloud VM
 with `bun run test:ubicloud`'s environment, refuses before creating the VM when
 the cap cannot buy a 20-minute run at the size's list price (`UBI_SIZE`,
-default `standard-16`), checks the tree and the planned file set on the VM
+default `standard-4`), checks the tree and the planned file set on the VM
 before any test runs, and reports `spent=` from billed minutes. Without a key
 it runs the same files locally in parallel shards
 (`test-free-shards.ts --files-from`) and reports `spent=0`, after a
@@ -1024,7 +1042,7 @@ background processes included, stays in that step: GitHub holds the step open
 until its output closes. A line a test prints, even a well-formed one with a
 real `tree.json`, is either a second line or a line outside the step, and
 refuses
-([`CI_CARRY_TREE_LOG_UNBOUND`](troubleshooting.md#ci-carry-tree-log-unbound)).
+([`CI_CARRY_TREE_LOG_UNBOUND`](../crew/docs/troubleshooting.md#ci-carry-tree-log-unbound)).
 The decoded `tree.json` is capped at 8 MiB like an artifact, and every check
 below runs on it unchanged. The step prints the `tree.json` the job wrote, so
 it trusts that file exactly as much as the upload step does. The carry then says where `tree.json` came from:
@@ -2395,7 +2413,7 @@ failure the branch caused carries `cause: "diff"` (`PREGATE_LANE_FAILED`,
 | Kind | Evidence |
 |---|---|
 | `missing-binary` | exit 127, `command not found`, a spawn `ENOENT`, a runner tool `not on PATH` (dart, flutter, cargo, a package manager, `python3`, or `pytest` when python3 cannot import it), Playwright's browsers not installed |
-| `arg-limit` | `E2BIG`, `Argument list too long`: a command line or environment over the system's limit. gstack splits a lane's file list to stay under it, so this is a gstack bug to report ([troubleshooting](troubleshooting.md#arg-limit)) |
+| `arg-limit` | `E2BIG`, `Argument list too long`: a command line or environment over the system's limit. gstack splits a lane's file list to stay under it, so this is a gstack bug to report ([troubleshooting](../crew/docs/troubleshooting.md#arg-limit)) |
 | `network` | `ENOTFOUND`, `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `EAI_AGAIN`, `Could not resolve host`, `fetch failed`, a TLS handshake or certificate failure |
 | `quota` | `quota`, `429 Too Many Requests`, `rate limit`, `insufficient_quota` (a vCPU quota on the remote backend) |
 | `disk` | `ENOSPC`, `No space left on device`, `EDQUOT` |
@@ -2706,7 +2724,7 @@ itself is skipped by head sha or `--pr`). A PR listing 100 files is truncated
 by GitHub, so its full list is fetched with `gh api --paginate`. A failed
 query, 1000 listed PRs or an unfetchable file list is
 `MIGRATION_COLLISION: unknown (...)`, which blocks `not-needed`
-([`MIGRATION_COLLISION`](troubleshooting.md#migration-collision)).
+([`MIGRATION_COLLISION`](../crew/docs/troubleshooting.md#migration-collision)).
 
 <a id="gbrain-worked-configs"></a>
 ## gbrain worked configs

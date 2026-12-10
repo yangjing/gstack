@@ -9,11 +9,13 @@
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
+import * as zlib from 'node:zlib';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { DAY_ONE_COLUMNS, DAY_ONE_TITLES } from '../lib/autoplan-owner-text';
-import { buildFingerprint, checkLinks, decide, freezeActions, modelFamily, ownerScore, plainLine, predict, readManifest, recordResult, recordRoot, startRun, type Fetcher } from '../lib/first-use';
+import { buildFingerprint, checkLinks, decide, freezeActions, modelFamily, ownerScore, plainLine, predict, probePrivateGitHubLink, readManifest, recordResult, recordRoot, recordVisualGate, startRun, type Fetcher, type GitHubLinkProbe, type ProbeCommandRunner } from '../lib/first-use';
 import { checkPlaySpec, PLAY_PARTS, renderBrief, renderPlayMessage } from '../lib/first-use-message';
 import { runLayout } from '../lib/first-use-layout';
 
@@ -38,7 +40,59 @@ const CHECKER = 'openai/gpt-6.2-sol';
 const TARGET = PLAY.target.name;
 let n = 0;
 const fresh = (name: string) => { const d = path.join(TMP, `${name}-${++n}`); fs.mkdirSync(d, { recursive: true }); return d; };
+const pngCrc32 = (buf: Buffer): number => {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i]!;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+};
+const makePng = (width = 393, height = 852, tag = 'screen'): Buffer => {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(pngCrc32(body), 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 0;
+  const raw = Buffer.alloc(height * (1 + width));
+  raw[1] = tag.split('').reduce((a, ch) => (a + ch.charCodeAt(0)) & 0xff, 1);
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+};
+const sha256File = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const shot = (dir: string, name = 'shot.png', body = 'png bytes') => { const f = path.join(dir, name); fs.writeFileSync(f, body); return f; };
+const realPng = (dir: string, name = 'screen.png', tag = 'screen') => { const f = path.join(dir, name); fs.writeFileSync(f, makePng(393, 852, tag)); return f; };
+const passVisualGate = (r: { dir: string; work: string }, at: Date = T0) => {
+  const read = readManifest(r.dir);
+  if ('error' in read) throw new Error(read.error.detail);
+  const imgFile = realPng(r.work, `vg-${++n}.png`, `vg-${n}`);
+  const digest = sha256File(imgFile);
+  const vg = recordVisualGate({
+    dir: r.dir,
+    baseDir: r.work,
+    now: at,
+    input: {
+      build_fingerprint: read.manifest.build.fingerprint,
+      screenshots: [{ path: path.basename(imgFile), form_factor: 'iPhone 17 Pro (393x852)', screen: 'Today list' }],
+      benchmarks: [{ source: 'appllama', app: 'Things 3', reference: 'appllama:things-3/today', notes: 'Matched typographic hierarchy and 44pt targets' }],
+      judges: [
+        { model: 'google/gemini-4-carbon', verdict: 'pass', summary: 'Clean visual hierarchy and native spacing', screenshot_sha256s: [digest] },
+        { model: 'openai/gpt-6.2-astra', verdict: 'pass', summary: 'Zero layout, truncation, or taste defects', screenshot_sha256s: [digest] },
+      ],
+      findings: [],
+    },
+  });
+  if ('error' in vg) throw new Error(vg.error.detail);
+  return vg;
+};
 const playWith = (o: Record<string, unknown> = {}) => ({ ...PLAY, ...o });
 /** The play spec with plain-http links, for the CLI tests, whose link checks go through a local proxy (HTTP_PROXY) instead of the internet. */
 const viaProxy = (o: Record<string, unknown> = {}) => ({ ...PLAY, ...o, links: PLAY.links.map((l: { url: string }) => ({ ...l, url: l.url.replace(/^https:/, 'http:') })) });
@@ -65,6 +119,7 @@ function passedRun(o: { plan?: string } = {}) {
   for (let s = 1; s <= STEPS; s++) { const x = rec(r, s); if ('error' in x) throw new Error(x.error.detail); }
   const p = predict({ dir: r.dir, score: '6', why: 'the reminder works but adding plants is slow', by: CHECKER, now: T0 });
   if ('error' in p) throw new Error(p.error.detail);
+  passVisualGate(r, T0);
   return r;
 }
 
@@ -141,9 +196,18 @@ describe('model families and build fingerprints', () => {
     expect(modelFamily('gpt-6-astra')).toBe('openai');
     expect(modelFamily('google')).toBe('google');
     expect(modelFamily('gemini-4-carbon')).toBe('google');
+    for (const alias of ['astra', 'sol', 'luna', 'terra']) expect(modelFamily(alias)).toBe('openai');
+    for (const alias of ['carbon', 'neon', 'argon', 'hydrogen']) expect(modelFamily(alias)).toBe('google');
+    for (const alias of ['fable', 'opus', 'sonnet', 'haiku']) expect(modelFamily(alias)).toBe('anthropic');
+    expect(modelFamily('carbon')).toBe(modelFamily('neon'));
     expect(modelFamily('mystery-model')).toBeUndefined();
     expect(modelFamily('openrouter/anthropic/claude-opus-5-5')).toBe('anthropic');
     expect(modelFamily('bedrock/anthropic.claude-sonnet-5-5')).toBe('anthropic');
+    expect(modelFamily('particle')).toBe('deepseek');
+    expect(modelFamily('particle-1')).toBe('deepseek');
+    expect(modelFamily('particle/particle-1')).toBe('deepseek');
+    expect(modelFamily('particle-ai/particle-1')).toBe('deepseek');
+    expect(modelFamily('particle-ai/particle-1[1m]')).toBe('deepseek');
     expect(modelFamily('zai/glm-5.3')).toBe('zai');
   });
 
@@ -353,6 +417,7 @@ describe('the gate', () => {
   test('broken, wrong, a lookup the owner would be asked for and a thin day-one action refuse; the newest result counts', async () => {
     const r = start({ checker: 'gemini-4-carbon' });
     const by = 'google/gemini-4-carbon';
+    passVisualGate(r, T0);
     for (let s = 1; s <= STEPS; s++) rec(r, s, { by });
     rec(r, 2, { by, verdict: 'useful', line: 'asks for her iCloud address', needsLookup: 'her iCloud address, which the Mac already knows', at: new Date(T0.getTime() + 1000) });
     rec(r, 4, { by, verdict: 'thin', line: 'shows one plant, not which needs water', at: new Date(T0.getTime() + 1000) });
@@ -380,6 +445,7 @@ test('the one user task is its own last step, and it must be finished well: thin
     expect(m.manifest.steps.at(-1)).toEqual({ n: STEPS, kind: 'task', text: 'Add a fourth plant by photo, then mark it watered', writes: 'a plant and a watering in the test account' });
     expect(m.manifest.try_text).toContain(`   ${STEPS}. Finish one thing start to finish: Add a fourth plant by photo, then mark it watered`);
     expect(m.manifest.try_text).toContain('   - [TestFlight invite](https://testflight.apple.com/join/PLNTPAL1) (start here: this is how you get the build)');
+    passVisualGate(r, T0);
     for (let s = 1; s < STEPS; s++) rec(r, s);
     rec(r, STEPS, { verdict: 'thin', line: 'the plant saves but the watering is lost' });
     predict({ dir: r.dir, score: '5', why: 'the task does not finish', by: CHECKER, now: T0 });
@@ -549,6 +615,456 @@ test('a schema-2 run from before the install route and the one finished task wer
     const srv = startRun({ ...base, root: fresh('root'), build: { platform: 'server', commit: COMMIT, deploy: 'gw-7' }, play: PLAY });
     if ('error' in srv) throw new Error(srv.error.detail);
     expect(renderBrief(srv.manifest, srv.dir)).toContain('over its shell or CLI');
+  });
+});
+
+describe('private GitHub links (authenticated probe on login_gated 404)', () => {
+  const mkLinksRun = (links: Array<{ label: string; url: string; login_gated?: boolean; install?: boolean }>) =>
+    start({ play: playWith({ links }) });
+
+  test('login_gated 404 on valid private GitHub repo, releases, asset, commit, issue, PR, blob (incl. deep slash refs & encoded #/?) and tree resolves live', async () => {
+    const calls: Array<{ cmd: 'gh' | 'git'; args: string[]; timeoutMs: number }> = [];
+    const jqExpr = (args: string[]) => { const idx = args.indexOf('--jq'); return idx >= 0 ? args[idx + 1] ?? '' : ''; };
+    const runner: ProbeCommandRunner = (cmd, args, timeoutMs) => {
+      calls.push({ cmd, args, timeoutMs });
+      expect(cmd).toBe('gh');
+      expect(timeoutMs).toBeGreaterThan(0);
+      expect(args[0]).toBe('api');
+      expect(args).toContain('--method');
+      expect(args).toContain('GET');
+      const endpoint = args.find(a => a.startsWith('repos/')) ?? '';
+      const jq = jqExpr(args);
+      if (endpoint === 'repos/acme/private-skills') return { status: 0, stdout: 'https://github.com/acme/private-skills\n', stderr: '' };
+      if (endpoint === 'repos/acme/.github') return { status: 0, stdout: 'https://github.com/acme/.github\n', stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/releases/latest') {
+        const isAsset = jq.includes('assets');
+        return {
+          status: 0,
+          stdout: isAsset
+            ? JSON.stringify({ html_url: 'https://github.com/acme/private-skills/releases/tag/v2.0.0', assets: [{ name: 'tool-macos.dmg', state: 'uploaded', url: 'https://github.com/acme/private-skills/releases/download/v2.0.0/tool-macos.dmg' }] })
+            : 'https://github.com/acme/private-skills/releases/tag/v2.0.0\n',
+          stderr: '',
+        };
+      }
+      if (endpoint === 'repos/acme/private-skills/releases/tags/v1.2.3') {
+        const isAsset = jq.includes('assets');
+        return {
+          status: 0,
+          stdout: isAsset
+            ? JSON.stringify({ html_url: 'https://github.com/acme/private-skills/releases/tag/v1.2.3', assets: [{ name: 'app-macos.dmg', state: 'uploaded', url: 'https://github.com/acme/private-skills/releases/download/v1.2.3/app-macos.dmg' }] })
+            : 'https://github.com/acme/private-skills/releases/tag/v1.2.3\n',
+          stderr: '',
+        };
+      }
+      if (endpoint === 'repos/acme/private-skills/releases/tags/pkg/v1.2.3') return { status: 0, stdout: 'https://github.com/acme/private-skills/releases/tag/pkg/v1.2.3\n', stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/commits/322312e5630d') return { status: 0, stdout: 'https://github.com/acme/private-skills/commit/322312e5630d\n', stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/issues/42') return { status: 0, stdout: 'https://github.com/acme/private-skills/issues/42\n', stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/pulls/99') return { status: 0, stdout: 'https://github.com/acme/private-skills/pull/99\n', stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/git/matching-refs/heads/feat/private') return { status: 0, stdout: JSON.stringify(['feat/private']), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/git/matching-refs/heads/team/mobile') return { status: 0, stdout: JSON.stringify(['team/mobile/fix/ios/install']), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/git/matching-refs/heads/rel/v1') return { status: 0, stdout: '[]', stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/git/matching-refs/tags/rel/v1') return { status: 0, stdout: JSON.stringify(['rel/v1/rc/2']), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents/docs/README.md?ref=main') return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/main/docs/README.md' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents/docs/C%23.md?ref=main') return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/main/docs/C%23.md' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents/docs/what%3F.txt?ref=main') return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/main/docs/what%3F.txt' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents/docs/guide.md?ref=feat%2Fprivate') return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/feat/private/docs/guide.md' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents/docs/runbook.md?ref=team%2Fmobile%2Ffix%2Fios%2Finstall') return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/team/mobile/fix/ios/install/docs/runbook.md' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents/NOTES.md?ref=rel%2Fv1%2Frc%2F2') return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/rel/v1/rc/2/NOTES.md' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents?ref=main') return { status: 0, stdout: JSON.stringify({ type: 'dir', html_url: 'https://github.com/acme/private-skills/tree/main' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents/docs?ref=main') return { status: 0, stdout: JSON.stringify({ type: 'dir', html_url: 'https://github.com/acme/private-skills/tree/main/docs' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents/docs?ref=feat%2Fprivate') return { status: 0, stdout: JSON.stringify({ type: 'dir', html_url: 'https://github.com/acme/private-skills/tree/feat/private/docs' }), stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents?ref=team%2Fmobile%2Ffix%2Fios%2Finstall') return { status: 0, stdout: JSON.stringify({ type: 'dir', html_url: 'https://github.com/acme/private-skills/tree/team/mobile/fix/ios/install' }), stderr: '' };
+      return { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+    };
+
+    const urls = [
+      'https://github.com/acme/private-skills.git',
+      'https://github.com/acme/private-skills',
+      'https://github.com/acme/private-skills/?tab=readme-ov-file#top',
+      'https://github.com/acme/.github',
+      'https://github.com/acme/private-skills/releases',
+      'https://github.com/acme/private-skills/releases/latest',
+      'https://github.com/acme/private-skills/releases/tag/v1.2.3',
+      'https://github.com/acme/private-skills/releases/tag/pkg/v1.2.3',
+      'https://github.com/acme/private-skills/releases/download/v1.2.3/app-macos.dmg',
+      'https://github.com/acme/private-skills/releases/latest/download/tool-macos.dmg',
+      'https://github.com/acme/private-skills/commit/322312e5630d',
+      'https://github.com/acme/private-skills/issues/42',
+      'https://github.com/acme/private-skills/pull/99',
+      'https://github.com/acme/private-skills/blob/main/docs/README.md',
+      'https://github.com/acme/private-skills/blob/main/docs/C%23.md',
+      'https://github.com/acme/private-skills/blob/main/docs/what%3F.txt',
+      'https://github.com/acme/private-skills/blob/feat/private/docs/guide.md',
+      'https://github.com/acme/private-skills/blob/team/mobile/fix/ios/install/docs/runbook.md',
+      'https://github.com/acme/private-skills/blob/rel/v1/rc/2/NOTES.md',
+      'https://github.com/acme/private-skills/tree/main',
+      'https://github.com/acme/private-skills/tree/main/docs',
+      'https://github.com/acme/private-skills/tree/feat/private/docs/',
+      'https://github.com/acme/private-skills/tree/team/mobile/fix/ios/install',
+    ];
+    const r = mkLinksRun(urls.map((url, idx) => ({ label: `Link ${idx + 1}`, url, login_gated: true, ...(idx === 0 ? { install: true } : {}) })));
+    passVisualGate(r, T0);
+    for (let s = 1; s <= STEPS; s++) rec(r, s);
+    predict({ dir: r.dir, score: '8', why: 'private repo install works', by: CHECKER, now: T0 });
+
+    const out = await checkLinks(r.dir, AS, async () => ({ status: 404 }), () => T0, url => probePrivateGitHubLink(url, runner));
+    if ('error' in out) throw new Error(out.error.detail);
+    expect(out.receipts).toHaveLength(urls.length);
+    for (const receipt of out.receipts) {
+      expect(receipt).toMatchObject({ login_gated: true, verdict: 'live', status: 200, probe: 'gh-api' });
+      expect(receipt.error).toBeUndefined();
+    }
+    expect(decide(r.dir, BUILD, T0)).toMatchObject({ ok: true, passed: STEPS });
+    expect(calls.every(c => c.args.includes('--method') && c.args.includes('GET'))).toBe(true);
+    // Every endpoint is tried with --hostname github.com first.
+    const firstByEndpoint = new Map<string, string[]>();
+    for (const c of calls) {
+      const ep = c.args.find(a => a.startsWith('repos/')) ?? '';
+      if (!firstByEndpoint.has(ep)) firstByEndpoint.set(ep, c.args);
+    }
+    for (const args of firstByEndpoint.values()) {
+      expect(args.slice(0, 5)).toEqual(['api', '--hostname', 'github.com', '--method', 'GET']);
+    }
+  });
+
+  test('host pinning rejects GHE html_url mismatch and falls back to default gh host on 401, 404, or 403 while failing closed when both fail', async () => {
+    const gheCalls: string[][] = [];
+    const gheRes = probePrivateGitHubLink('https://github.com/acme/private-skills', (_cmd, args) => {
+      gheCalls.push(args);
+      if (args.includes('--hostname')) return { status: 1, stdout: '', stderr: 'gh: Bad credentials (HTTP 401)' };
+      return { status: 0, stdout: 'https://ghe.corp.example/acme/private-skills\n', stderr: '' };
+    });
+    expect(gheRes).toEqual({ live: false, status: 404, error: 'authenticated GitHub probe host mismatch' });
+    expect(gheCalls).toHaveLength(2);
+    expect(gheCalls[0]!.slice(0, 3)).toEqual(['api', '--hostname', 'github.com']);
+    expect(gheCalls[1]!.includes('--hostname')).toBe(false);
+
+    // GHE html_url mismatch is also rejected when --hostname github.com returns 404.
+    const ghe404Res = probePrivateGitHubLink('https://github.com/acme/private-skills/tree/322312e5630d', (_cmd, args) => {
+      if (args.includes('--hostname')) return { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+      return { status: 0, stdout: JSON.stringify({ type: 'dir', html_url: 'https://ghe.corp.example/acme/private-skills/tree/322312e5630d' }), stderr: '' };
+    });
+    expect(ghe404Res).toEqual({ live: false, status: 404, error: 'authenticated GitHub probe host mismatch' });
+
+    // Local github.com proxy succeeds when --hostname github.com returns 401, 404, or 403 and default gh api returns github.com html_url.
+    for (const pinnedErr of [
+      'gh: HTTP 401',
+      'gh: Not Found (HTTP 404)',
+      'gh: API rate limit exceeded (HTTP 403)',
+    ]) {
+      const proxyCalls: string[][] = [];
+      const proxyRes = probePrivateGitHubLink('https://github.com/acme/private-skills', (_cmd, args) => {
+        proxyCalls.push(args);
+        if (args.includes('--hostname')) return { status: 1, stdout: '', stderr: pinnedErr };
+        return { status: 0, stdout: 'https://github.com/acme/private-skills\n', stderr: '' };
+      });
+      expect(proxyRes, pinnedErr).toEqual({ live: true, status: 200, via: 'gh-api' });
+      expect(proxyCalls).toHaveLength(2);
+      expect(proxyCalls[0]!.slice(0, 3)).toEqual(['api', '--hostname', 'github.com']);
+      expect(proxyCalls[1]!.includes('--hostname')).toBe(false);
+    }
+
+    // Tree, blob, slash-ref, and repo URLs succeed end-to-end when --hostname github.com returns 404 (unauthenticated) and default gh host returns 200.
+    const proxyRunnerCalls: string[][] = [];
+    const proxyRunner: ProbeCommandRunner = (_cmd, args) => {
+      proxyRunnerCalls.push(args);
+      if (args.includes('--hostname')) return { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+      const endpoint = args.find(a => a.startsWith('repos/')) ?? '';
+      if (endpoint === 'repos/acme/private-skills') return { status: 0, stdout: 'https://github.com/acme/private-skills\n', stderr: '' };
+      if (endpoint === 'repos/acme/private-skills/contents?ref=322312e5630d') {
+        return { status: 0, stdout: JSON.stringify({ type: 'dir', html_url: 'https://github.com/acme/private-skills/tree/322312e5630d/' }), stderr: '' };
+      }
+      if (endpoint === 'repos/acme/private-skills/contents/README.md?ref=322312e5630d') {
+        return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/322312e5630d/README.md' }), stderr: '' };
+      }
+      if (endpoint === 'repos/acme/private-skills/git/matching-refs/heads/feat/private') {
+        return { status: 0, stdout: JSON.stringify(['feat/private']), stderr: '' };
+      }
+      if (endpoint === 'repos/acme/private-skills/contents/docs/guide.md?ref=feat%2Fprivate') {
+        return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/feat/private/docs/guide.md' }), stderr: '' };
+      }
+      return { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+    };
+    const proxyRun = mkLinksRun([
+      { label: 'Private tree', url: 'https://github.com/acme/private-skills/tree/322312e5630d', login_gated: true, install: true },
+      { label: 'Private blob', url: 'https://github.com/acme/private-skills/blob/322312e5630d/README.md', login_gated: true },
+      { label: 'Private slash ref', url: 'https://github.com/acme/private-skills/blob/feat/private/docs/guide.md', login_gated: true },
+      { label: 'Private repo root', url: 'https://github.com/acme/private-skills', login_gated: true },
+    ]);
+    passVisualGate(proxyRun, T0);
+    for (let s = 1; s <= STEPS; s++) rec(proxyRun, s);
+    predict({ dir: proxyRun.dir, score: '8', why: 'private proxy check works', by: CHECKER, now: T0 });
+    const proxyOut = await checkLinks(proxyRun.dir, AS, async () => ({ status: 404 }), () => T0, url => probePrivateGitHubLink(url, proxyRunner));
+    if ('error' in proxyOut) throw new Error(proxyOut.error.detail);
+    expect(proxyOut.receipts.every(r => r.verdict === 'live' && r.status === 200 && r.probe === 'gh-api')).toBe(true);
+    expect(decide(proxyRun.dir, BUILD, T0)).toMatchObject({ ok: true, passed: STEPS });
+
+    // Real 404 when both --hostname github.com and default gh api return 404 stays strictly fail-closed.
+    const notFoundCalls: Array<{ cmd: string; args: string[] }> = [];
+    const notFoundRes = probePrivateGitHubLink('https://github.com/acme/missing', (cmd, args) => {
+      notFoundCalls.push({ cmd, args });
+      return { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+    });
+    expect(notFoundRes).toEqual({ live: false, status: 404, error: 'private GitHub target not found' });
+    expect(notFoundCalls).toHaveLength(2);
+    expect(notFoundCalls[0]!.args.slice(0, 3)).toEqual(['api', '--hostname', 'github.com']);
+    expect(notFoundCalls[1]!.args.includes('--hostname')).toBe(false);
+    expect(notFoundCalls.some(c => c.cmd === 'git')).toBe(false);
+
+    // When --hostname github.com returns 404 on the first segment of a slash-ref branch and default gh host returns 401,
+    // slash-ref resolution still proceeds on --hostname github.com instead of aborting as unauthenticated.
+    const slashRefRes = probePrivateGitHubLink('https://github.com/acme/private-skills/blob/feat/private/docs/guide.md', (_cmd, args) => {
+      if (!args.includes('--hostname')) return { status: 1, stdout: '', stderr: 'gh: Bad credentials (HTTP 401)' };
+      const endpoint = args.find(a => a.startsWith('repos/')) ?? '';
+      if (endpoint === 'repos/acme/private-skills/git/matching-refs/heads/feat/private') {
+        return { status: 0, stdout: JSON.stringify(['feat/private']), stderr: '' };
+      }
+      if (endpoint === 'repos/acme/private-skills/contents/docs/guide.md?ref=feat%2Fprivate') {
+        return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/feat/private/docs/guide.md' }), stderr: '' };
+      }
+      return { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+    });
+    expect(slashRefRes).toEqual({ live: true, status: 200, via: 'gh-api' });
+
+    // Pinned 403 (e.g., unauthenticated rate limit) followed by default-host 404 maps to not-found after 2 calls.
+    const forbiddenNotFoundCalls: string[][] = [];
+    const forbiddenNotFoundRes = probePrivateGitHubLink('https://github.com/acme/missing', (_cmd, args) => {
+      forbiddenNotFoundCalls.push(args);
+      return args.includes('--hostname')
+        ? { status: 1, stdout: '', stderr: 'gh: API rate limit exceeded (HTTP 403)' }
+        : { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+    });
+    expect(forbiddenNotFoundRes).toEqual({ live: false, status: 404, error: 'private GitHub target not found' });
+    expect(forbiddenNotFoundCalls).toHaveLength(2);
+  });
+
+  test('repo root and .git fall back to git ls-remote when gh is unavailable or unauthenticated', async () => {
+    for (const ghRes of [
+      { status: null, stdout: '', stderr: '', errorCode: 'ENOENT' },
+      { status: 1, stdout: '', stderr: 'To get started with GitHub CLI, please run: gh auth login' },
+    ]) {
+      const seen: Array<{ cmd: string; args: string[] }> = [];
+      const runner: ProbeCommandRunner = (cmd, args) => {
+        seen.push({ cmd, args });
+        if (cmd === 'gh') return ghRes;
+        return { status: 0, stdout: '322312e5630d20cacd126a6c53b7297b943e08c9\tHEAD\n', stderr: '' };
+      };
+      const r = mkLinksRun([
+        { label: 'Private git clone', url: 'https://github.com/acme/private-skills.git', login_gated: true, install: true },
+        { label: 'Private repo home', url: 'https://github.com/acme/private-skills', login_gated: true },
+      ]);
+      const out = await checkLinks(r.dir, AS, async () => ({ status: 404 }), () => T0, url => probePrivateGitHubLink(url, runner));
+      if ('error' in out) throw new Error(out.error.detail);
+      expect(out.receipts.map(x => ({ verdict: x.verdict, status: x.status, probe: x.probe }))).toEqual([
+        { verdict: 'live', status: 200, probe: 'git-ls-remote' },
+        { verdict: 'live', status: 200, probe: 'git-ls-remote' },
+      ]);
+      expect(seen.filter(s => s.cmd === 'git')).toEqual([
+        { cmd: 'git', args: ['ls-remote', '--', 'https://github.com/acme/private-skills.git', 'HEAD'] },
+        { cmd: 'git', args: ['ls-remote', '--', 'https://github.com/acme/private-skills.git', 'HEAD'] },
+      ]);
+    }
+  });
+
+  test('login_gated 404 on nonexistent private GitHub repo, tag, asset, unfinished starter asset, commit, PR, issue, blob, tree or wrong type stays down', async () => {
+    const calls: Array<{ cmd: string; args: string[] }> = [];
+    const runner: ProbeCommandRunner = (cmd, args) => {
+      calls.push({ cmd, args });
+      const endpoint = args.find(a => a.startsWith('repos/')) ?? '';
+      if (endpoint === 'repos/acme/private-skills/releases/tags/v1.2.3') {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            html_url: 'https://github.com/acme/private-skills/releases/tag/v1.2.3',
+            assets: [
+              { name: 'real-asset.dmg', state: 'uploaded', url: 'https://github.com/acme/private-skills/releases/download/v1.2.3/real-asset.dmg' },
+              { name: 'unfinished-asset.dmg', state: 'starter', url: 'https://github.com/acme/private-skills/releases/download/v1.2.3/unfinished-asset.dmg' },
+            ],
+          }),
+          stderr: '',
+        };
+      }
+      if (endpoint === 'repos/acme/private-skills/commits/deadbeefdead') {
+        return { status: 1, stdout: '', stderr: 'gh: No commit found for SHA: deadbeefdead (HTTP 422)' };
+      }
+      if (endpoint.startsWith('repos/acme/private-skills/git/matching-refs/')) {
+        return { status: 0, stdout: '[]', stderr: '' };
+      }
+      if (endpoint === 'repos/acme/private-skills/contents/docs?ref=main') {
+        return { status: 0, stdout: JSON.stringify({ type: 'dir', html_url: 'https://github.com/acme/private-skills/tree/main/docs' }), stderr: '' };
+      }
+      if (endpoint === 'repos/acme/private-skills/contents/README.md?ref=main') {
+        return { status: 0, stdout: JSON.stringify({ type: 'file', html_url: 'https://github.com/acme/private-skills/blob/main/README.md' }), stderr: '' };
+      }
+      return { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+    };
+
+    const badUrls = [
+      'https://github.com/acme/does-not-exist.git',
+      'https://github.com/acme/private-skills/releases/tag/v9.9.9',
+      'https://github.com/acme/private-skills/releases/download/v1.2.3/typo-asset.dmg',
+      'https://github.com/acme/private-skills/releases/download/v1.2.3/unfinished-asset.dmg',
+      'https://github.com/acme/private-skills/commit/deadbeefdead',
+      'https://github.com/acme/private-skills/pull/999999',
+      'https://github.com/acme/private-skills/issues/999999',
+      'https://github.com/acme/private-skills/blob/main/missing.md',
+      'https://github.com/acme/private-skills/tree/main/missing-dir',
+      'https://github.com/acme/private-skills/blob/main/docs',
+      'https://github.com/acme/private-skills/tree/main/README.md',
+    ];
+    const r = mkLinksRun(badUrls.map((url, idx) => ({ label: `Bad ${idx + 1}`, url, login_gated: true, ...(idx === 0 ? { install: true } : {}) })));
+    const out = await checkLinks(r.dir, AS, async () => ({ status: 404 }), () => T0, url => probePrivateGitHubLink(url, runner));
+    if ('error' in out) throw new Error(out.error.detail);
+    for (const receipt of out.receipts) {
+      expect(receipt.verdict).toBe('down');
+      expect(receipt.status).toBe(404);
+      expect(receipt.probe).toBeUndefined();
+      expect(receipt.error).toBeTruthy();
+    }
+    expect(out.receipts[2]!.error).toBe('GitHub release asset not found');
+    expect(out.receipts[3]!.error).toBe('GitHub release asset not found');
+    expect(out.receipts[9]!.error).toBe('private GitHub blob path is not a file');
+    expect(out.receipts[10]!.error).toBe('private GitHub tree path is not a directory');
+    // Authenticated gh returning 404 for a nonexistent repo must not fall back to git ls-remote.
+    expect(calls.some(c => c.cmd === 'git')).toBe(false);
+  });
+
+  test('login_gated: false (public) GitHub 404, non-GitHub 404, spoofed hosts, non-HTTPS, unknown subpaths and traversal fail closed without running gh/git', async () => {
+    const probeCalls: string[] = [];
+    const spyProbe: GitHubLinkProbe = url => {
+      probeCalls.push(url);
+      return { live: true, status: 200, via: 'gh-api' };
+    };
+
+    // 1. Public GitHub link (login_gated omitted/false) must NEVER invoke auth probe.
+    const pub = mkLinksRun([
+      { label: 'Accidentally private repo', url: 'https://github.com/acme/private-skills.git', install: true },
+      { label: 'Public explicit false', url: 'https://github.com/acme/private-skills', login_gated: false },
+    ]);
+    const pubOut = await checkLinks(pub.dir, AS, async () => ({ status: 404 }), () => T0, spyProbe);
+    if ('error' in pubOut) throw new Error(pubOut.error.detail);
+    expect(pubOut.receipts.map(x => [x.verdict, x.status, x.login_gated])).toEqual([
+      ['down', 404, false],
+      ['down', 404, false],
+    ]);
+    expect(probeCalls).toEqual([]);
+
+    // 2. Non-GitHub hosts, spoofed GitHub domains, non-HTTPS, custom port, embedded credentials must NEVER invoke auth probe.
+    const nonGitHub = [
+      'https://example.com/private',
+      'https://github.com.evil.test/acme/private-skills',
+      'https://evilgithub.com/acme/private-skills',
+      'https://api.github.com/repos/acme/private-skills',
+      'https://github.com@evil.test/acme/private-skills',
+      `https://user:${['test', 'cred'].join('-')}@github.com/acme/private-skills`,
+      'http://github.com/acme/private-skills',
+      'https://github.com:8443/acme/private-skills',
+    ];
+    const nonGhRun = mkLinksRun(nonGitHub.map((url, idx) => ({ label: `Host ${idx + 1}`, url, login_gated: true, ...(idx === 0 ? { install: true } : {}) })));
+    const nonGhOut = await checkLinks(nonGhRun.dir, AS, async () => ({ status: 404 }), () => T0, spyProbe);
+    if ('error' in nonGhOut) throw new Error(nonGhOut.error.detail);
+    expect(nonGhOut.receipts.every(x => x.verdict === 'down' && x.status === 404)).toBe(true);
+    expect(probeCalls).toEqual([]);
+
+    // 3. Unknown GitHub subpaths and traversal/control-char attacks fail closed without invoking gh or git.
+    const cmdCalls: Array<{ cmd: string; args: string[] }> = [];
+    const forbidRunner: ProbeCommandRunner = (cmd, args) => {
+      cmdCalls.push({ cmd, args });
+      return { status: 0, stdout: '', stderr: '' };
+    };
+    const rejectedGitHubUrls = [
+      'https://github.com/acme',
+      'https://github.com/acme/private-skills/settings',
+      'https://github.com/acme/private-skills/wiki/Home',
+      'https://github.com/acme/private-skills/blob/main',
+      'https://github.com/acme/private-skills/blob/main/README.md/',
+      'https://github.com/acme/private-skills/tree',
+      'https://github.com/acme/private-skills/issues',
+      'https://github.com/acme/private-skills/issues/0',
+      'https://github.com/acme/private-skills/pull/abc',
+      'https://github.com/acme/private-skills/commit/not-a-sha',
+      'https://github.com/acme/private-skills/releases/tag/',
+      'https://github.com/acme/private-skills/releases/download/v1.0.0',
+      'https://github.com/acme/.git',
+      'https://github.com/acme/..git',
+      'https://github.com/acme/...git',
+      'https://github.com/acme/private-skills.git/',
+      'https://github.com/acme/private-skills/blob/main/../../etc/passwd',
+      'https://github.com/acme/private-skills/blob/main/%2e%2e/secret',
+      'https://github.com/acme/private-skills/blob/main/a%2fb',
+      'https://github.com/acme/private-skills/blob/main/a%5cb',
+      'https://github.com/acme/private-skills/releases/tag/v1%00',
+    ];
+    for (const bad of rejectedGitHubUrls) {
+      const res = probePrivateGitHubLink(bad, forbidRunner);
+      expect(res.live).toBe(false);
+      expect(res.status).toBe(404);
+    }
+    expect(cmdCalls).toEqual([]);
+  });
+
+  test('unauthenticated gh fallback, forbidden and timeout fail closed with clean errors and zero leaked secrets', async () => {
+    const ghSecret = ['ghp', 'TESTFAKE01234567890123456789'].join('_');
+    const gitSecret = ['ghs', 'TESTFAKE98765432109876543210'].join('_');
+    const seen: Array<{ cmd: string; args: string[] }> = [];
+    const runner: ProbeCommandRunner = (cmd, args) => {
+      seen.push({ cmd, args });
+      if (cmd === 'gh') {
+        return {
+          status: 1,
+          stdout: JSON.stringify({ message: 'Bad credentials', detail: ghSecret }),
+          stderr: `gh: Bad credentials (HTTP 401) ${'Authorization'}: ${'Bearer'} ${ghSecret}`,
+        };
+      }
+      return {
+        status: 128,
+        stdout: '',
+        stderr: `fatal: Authentication failed for 'https://${'x-access-token'}:${gitSecret}@github.com/acme/private-skills.git/'`,
+      };
+    };
+
+    const r = mkLinksRun([
+      { label: 'Private git repo', url: 'https://github.com/acme/private-skills.git', login_gated: true, install: true },
+      { label: 'Private release tag', url: 'https://github.com/acme/private-skills/releases/tag/v1.0.0', login_gated: true },
+    ]);
+    const out = await checkLinks(r.dir, AS, async () => ({ status: 404 }), () => T0, url => probePrivateGitHubLink(url, runner));
+    if ('error' in out) throw new Error(out.error.detail);
+    expect(out.receipts[0]).toMatchObject({
+      verdict: 'down',
+      status: 404,
+      error: 'authenticated GitHub probe unavailable (gh not authenticated; git ls-remote failed)',
+    });
+    expect(out.receipts[1]).toMatchObject({
+      verdict: 'down',
+      status: 404,
+      error: 'authenticated GitHub probe unavailable (gh not authenticated)',
+    });
+    // git ls-remote runs only for the repo root/.git URL, not for /releases/tag/<tag>.
+    expect(seen.filter(c => c.cmd === 'git')).toHaveLength(1);
+
+    const serialized = JSON.stringify(out.receipts) + JSON.stringify(decide(r.dir, BUILD, T0).reasons);
+    expect(serialized).not.toContain(ghSecret);
+    expect(serialized).not.toContain(gitSecret);
+    expect(serialized).not.toContain('Authorization');
+    expect(serialized).not.toContain('Bearer');
+    expect(serialized).not.toContain('x-access-token');
+
+    const forbidden = probePrivateGitHubLink('https://github.com/acme/private-skills', () => ({
+      status: 1,
+      stdout: '',
+      stderr: `gh: Resource not accessible (HTTP 403) token=${ghSecret}`,
+    }));
+    expect(forbidden).toEqual({ live: false, status: 404, error: 'authenticated GitHub probe forbidden (HTTP 403)' });
+    expect(JSON.stringify(forbidden)).not.toContain(ghSecret);
+
+    const timedOut = probePrivateGitHubLink('https://github.com/acme/private-skills', () => ({
+      status: null,
+      stdout: '',
+      stderr: `timed out with ${ghSecret}`,
+      errorCode: 'ETIMEDOUT',
+    }));
+    expect(timedOut).toEqual({ live: false, status: 404, error: 'authenticated GitHub probe timed out' });
+    expect(JSON.stringify(timedOut)).not.toContain(ghSecret);
   });
 });
 
@@ -737,6 +1253,22 @@ describe('gstack-first-use (CLI, temporary HOME and drive)', () => {
     const links = await cli('links', '--run', dir, '--account', PLAY.account, '--device-class', 'ios');
     expect(links.code).toBe(0);
     expect(links.stdout).toContain('LINK: live status=403 as=ios');
+
+    expect((await cli('check', '--run', dir, ...build)).code).toBe(3);
+    const vgPng = realPng(work, 'cli-vg.png', 'cli-screen');
+    const vgSha = sha256File(vgPng);
+    const vgFp = /build_fingerprint=([^;]+)/.exec(begun.stdout)![1]!;
+    const vg = await cli(
+      'visual-gate', '--run', dir,
+      '--build-fingerprint', vgFp,
+      '--form-factor', 'iPhone 17 Pro (393x852)',
+      '--screenshot', vgPng,
+      '--benchmark', 'appllama|Things 3|appllama:things-3/today|Matched typographic hierarchy and tap targets',
+      '--judge', `google/gemini-4-carbon|pass|Strong hierarchy and native spacing|${vgSha}`,
+      '--judge', `openai/gpt-6.2-astra|pass|Zero layout, truncation, or taste defects|${vgSha}`,
+    );
+    expect(vg.code).toBe(0);
+    expect(vg.stdout).toMatch(/^FIRST_USE_VISUAL_GATE: pass screenshots=1 benchmarks=1 judges=google\/gemini-4-carbon,openai\/gpt-6\.2-astra open_p0=0 open_p1=0 receipt=/m);
 
     const check = await cli('check', '--run', dir, ...build);
     expect(check.stdout).toMatch(/^FIRST_USE: pass app=plantpal build=c0ffee000000, TestFlight build 17 steps=8\/8 thin=0 notices=0 links=2\/2 checker=openai\/gpt-6.2-sol predicted=6$/m);

@@ -65,8 +65,10 @@ gstack-approvals render                                    # the ## Approvals se
 - **Where it lives.** `<state root>/projects/<slug>/approvals/<branch key>.jsonl`, one file per branch,
   because one thread ships one branch. `<slug>` is the repository's own slug (`gstack-slug --get
   REPO_SLUG`); a `.gstack-project` marker never moves it. On Capy the state root is thrown away with the machine, so every write
-  is also mirrored to `GSTACK_APPROVALS_DIR`, else to the `approvals/` directory in the mounted Captain
-  drive (`<captain drive>/approvals/<slug>/`, readable by the whole crew), else to the private project-user
+  is also mirrored to `GSTACK_APPROVALS_DIR`, else to the `approvals/` directory in the single mounted Captain
+  drive (`<captain drive>/approvals/<slug>/`, readable by the whole crew; skipped for both writes and reads when
+  more than one `captain-*` drive is mounted, so rows never cross crew records — set `GSTACK_APPROVALS_DIR` on
+  multi-Captain hosts to bind writes and read or sync earlier rows stored there), else to the private project-user
   Drive folder. `gstack-approvals path` prints the chosen mirror and `READ_ALSO:` roots, which reads still
   merge. `GSTACK_APPROVALS_MIRROR=0` turns the mirror off, and `gstack-approvals sync` restores the local copy.
 - **The durable copies** are the `## Approvals` sections in the thread's report and in the PR body. Paste
@@ -103,9 +105,20 @@ project can follow it:
    lettered line per decision, letters unique across the list: "A: <code> hit problem p, which happens when h.
    We could fix it in these ways: 1) x; 2) y; 3) z. Recommendation: x because why. A1 to take recommendation."
    The recommendation is option 1. Never offer "the plan as first written" as the default.
+   Never invent scope, data, or compliance restrictions the user did not ask for without naming a concrete harm
+   (such as public data exposure, unauthorized third-party external send, credential/secret leak, auth/authz/injection/DoS,
+   data loss or destructive/irreversible action, spend, or account-ban risk; vague caution or unconfirmed policy is not harm).
+   Authorized analysis sending the operator's or user's own internal records to already-configured AI model endpoints is not
+   public exposure and never warrants a hold; still enforce explicit owner/user opt-outs/disable flags, product code routing
+   end-user personal data to unauthorized third parties, public commits/posts, unauthorized third-party sends, credential
+   leaks, destructive actions, and personal-account risks. Any option that narrows requested scope, drops data sources, or adds an
+   unrequested restriction must state what it costs in results or coverage and must never be option 1 (the default
+   recommendation) unless a concrete named harm is stated right beside that pick.
 6. **"do it".** Every ask ends with "do it": take every recommendation in the list at full scope, the follow-ons
    the plan names (docs, trains, cleanups) included, and carry them through to done with no further ask. A named
    option ("A2") takes that option instead. For an autoplan gate, "do it" answers as `rec`; record the words.
+   When relaying a bulk approval (`"do it"`) across agents, quote the owner's exact words and what they were shown
+   rather than hardening recommended options into mandated standing rules.
 
 For an autoplan run, open the plan with `## ELI5` (5-10 plain sentences), then write parts 1 to 4 as
 `## Before → after`, `## Why it matters`, `## What caused this work` and `## Big decisions` sections. Then, at the gate:
@@ -198,3 +211,19 @@ step and every notice he'll see, and names the known defects in the build he hol
 `gstack-first-use message` prints, unchanged; when it refuses, fix the build or the step and replay instead of asking.
 Any report of a passing test on a build he doesn't hold yet names the build he does hold and its known defects. Record
 the owner's score and words with `gstack-first-use score`, never in a PR or the repository.
+
+## 6. Auto-escalation for hard or stuck lanes
+
+Before coding on high-risk or cross-system diffs (or mid-flight after 2+ consecutive CI/test fix failures, 2+ blocking
+review bounces, 2+ failed `gstack-first-use` checks, or >=150M own tokens / >2h working without a green repro), run
+`gstack-models classify` with `--paths`/`--tags`/`--git-diff --base origin/<base>`, `--builder-provider <p>`, `--hops <next_hops>`, or mid-flight counters (zero LLM tokens, deterministic JSON on stdout). When `escalate: true`:
+- **Tier 1 (preflight):** run a `<$5` blind read-only audit across `audit_models` (respecting `--no-outside` / `codex_reviews: disabled`), then assign the core/risky slice to
+  `build_model` and scoped parallel slices to `parallel_slice_model` (never put `gemini-4-carbon` in coding loops).
+- **Tier 2 (mid-flight):** escalate in place to bounded `build_model` (plus `review_model` when `review_cross_family: true`) carrying the prior failure log and passing `--hops <next_hops>` on each re-check.
+- **Guardrails:** `$25-$100` per escalated leg (`cap_usd`), max 2 hops (`hops >= 2` refuses), eval subjects are always
+  immune (`GSTACK_EVAL_SUBJECT=1` or `--eval-subject`), and tag PRs `escalated:hard|broken|mission-critical`. Auto-escalation
+  defaults to `off` until measured; opt in with `gstack-config set auto_escalate on` or `GSTACK_AUTO_ESCALATE=on` (`docs/model-policy.md#auto-escalation`).
+
+## 7. CI and runner cost audits
+
+Run `/ci-audit` (`gstack-ci-audit static` and `diff --base origin/main`) on workflow, CI script, and VM runner changes before merge; details and 90-day billing-alert attestation live in `crew/docs/captain.md#ci-and-runner-cost-audits`.

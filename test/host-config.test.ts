@@ -31,7 +31,7 @@ import {
 import { CODEX_SUBAGENT_DISPATCH } from '../hosts/codex';
 import { HOST_PATHS } from '../scripts/resolvers/types';
 import { RESOLVERS } from '../scripts/resolvers';
-import { expectTokens } from './helpers/prompt-structure';
+import { expectAbsent, expectTokens } from './helpers/prompt-structure';
 import { runGeneration } from '../scripts/gen-skill-docs';
 import { readSkillStartup } from './helpers/skill-startup';
 
@@ -556,7 +556,7 @@ describe('golden-file regression', () => {
     };
     walk(root);
     expect(offenders).toEqual([]);
-    for (const skill of ['gstack-design-review/sections/outside-voices.md', 'gstack-plan-design-review/SKILL.md', 'gstack-autoplan/SKILL.md', 'gstack-context-restore/SKILL.md']) {
+    for (const skill of ['gstack-design-review/sections/outside-voices.md', 'gstack-plan-design-review/SKILL.md', 'gstack-autoplan/sections/ceo-phase.md', 'gstack-context-restore/SKILL.md']) {
       expect(fs.readFileSync(path.join(root, skill), 'utf-8'), skill).toContain('fork_turns: "none"');
     }
   });
@@ -721,7 +721,7 @@ describe('host contract: one tier vocabulary everywhere', () => {
 
   test('only hosts that run gstack hooks claim enforced safety', () => {
     for (const c of ALL_HOST_CONFIGS) {
-      expect(c.capabilities.safetyHooks).toBe(c.name === 'claude' ? 'enforced' : 'advisory');
+      expect(c.capabilities.safetyHooks).toBe(c.name === 'claude' || c.name === 'codex' ? 'enforced' : 'advisory');
     }
   });
 
@@ -905,7 +905,8 @@ describe('Antigravity CLI host render', () => {
       expect(md).not.toContain('.codex/skills');
       expect(md).not.toMatch(/\.gemini\/(?:config\/)?skills/);
     }
-    expect(read('gstack-review')).toContain('_r=~/.gemini/antigravity-cli/skills/gstack');
+    expect(read('gstack-review')).toContain('GSTACK_ROOT=~/.gemini/antigravity-cli/skills/gstack');
+    expect(fs.readFileSync(path.join(dir, 'gstack-review', 'sections', 'full-workflow.md'), 'utf8')).toContain('_r=~/.gemini/antigravity-cli/skills/gstack');
     expect(read('gstack-upgrade')).toContain('$HOME/.gemini/antigravity-cli/skills/gstack/.source-path');
     expect(read('gstack-upgrade')).toContain('./setup --host agy --refresh-registered');
   });
@@ -916,7 +917,8 @@ describe('Antigravity CLI host render', () => {
     expect(glossary).toBeGreaterThan(-1);
     expect(glossary).toBeLessThan(md.indexOf('Read the echoed `KEY: value` STATUS lines'));
     const line = md.slice(glossary, md.indexOf('\n', glossary));
-    expectTokens(line, ['`ask_question`', '`run_command`', '`view_file`', '`write_to_file`', '`replace_file_content`', '`grep_search`', '`find_by_name`', '`invoke_subagent`']);
+    expectTokens(line, ['`ask_question`', '`run_command`', '`read_file`', '`write_file`', '`edit_file`', '`Edits`', '`invoke_subagent`', '800 lines', '45 KiB']);
+    expectAbsent(line, ['`view_file`', '`write_to_file`', '`replace_file_content`', '`multi_replace_file_content`', '`grep_search`', '`find_by_name`']);
   });
 
   test('frontmatter keeps only name and description, and every name equals its directory', () => {
@@ -948,7 +950,8 @@ describe('Gemini CLI host render', () => {
       expect(md).not.toContain('.codex/skills');
       expect(md).not.toContain('antigravity-cli/skills');
     }
-    expect(read('gstack-review')).toContain('_r=~/.gemini/skills/gstack');
+    expect(read('gstack-review')).toContain('GSTACK_ROOT=~/.gemini/skills/gstack');
+    expect(fs.readFileSync(path.join(dir, 'gstack-review', 'sections', 'full-workflow.md'), 'utf8')).toContain('_r=~/.gemini/skills/gstack');
     expect(read('gstack-upgrade')).toContain('$HOME/.gemini/skills/gstack/.source-path');
     expect(read('gstack-upgrade')).toContain('./setup --host gemini --refresh-registered');
   });
@@ -960,7 +963,9 @@ describe('Gemini CLI host render', () => {
     expect(glossary).toBeLessThan(md.indexOf('Read the echoed `KEY: value` STATUS lines'));
     const line = md.slice(glossary, md.indexOf('\n', glossary));
     expectTokens(line, ['`ask_user`', '`run_shell_command`', '`read_file`', '`write_file`', '`replace`', '`grep_search`', '`glob`', '`invoke_agent`', '`exit_plan_mode`', '`activate_skill`']);
-    expectTokens(line, ['Antigravity', '`run_command`', '`view_file`', '`ask_question`']);
+    const agyNote = line.slice(line.indexOf('In Antigravity CLI'));
+    expectTokens(agyNote, ['Antigravity', '`run_command`', '`read_file`', '`ask_question`']);
+    expectAbsent(line, ['`view_file`']);
   });
 
   test('frontmatter keeps only name and description, and every name equals its directory', () => {

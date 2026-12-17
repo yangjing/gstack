@@ -184,8 +184,8 @@ Use this in 0A and 0C. Surface any eureka as differentiation at Expansion opt-in
 Search for relevant learnings from previous sessions:
 
 ```bash
-_CROSS_PROJ=$(~/.claude/skills/gstack/bin/gstack-config get cross_project_learnings 2>/dev/null || echo "unset")
-echo "CROSS_PROJECT: $_CROSS_PROJ"
+_CROSS_PROJ=$(~/.claude/skills/gstack/bin/gstack-config get cross_project_learnings 2>/dev/null || :)
+echo "CROSS_PROJECT: ${_CROSS_PROJ:-unset}"
 if [ "$_CROSS_PROJ" = "true" ]; then
   { _LE=$(~/.claude/skills/gstack/bin/gstack-learnings-search --limit 10 --cross-project 2>&1 >&3 3>&-); _LR=$?; } 3>&1
 else
@@ -1029,7 +1029,7 @@ Evaluate:
 
 Required ASCII diagram: user flow showing screens/states and transitions.
 
-If this plan has significant UI scope, recommend: "Consider running /plan-design-review for a deep design review of this plan before implementation."
+If this plan has significant UI scope and `/plan-design-review` is installed, recommend: "Consider running /plan-design-review for a deep design review of this plan before implementation." If `/plan-design-review` is not installed, do not offer to run it; note how to add it without replacing saved packs: `./setup --add-include plan-design-review`.
 
 **Post-Implementation Design Audit (if UI scope detected):** After implementation, run `/design-review` on the live site to catch visual issues that can only be evaluated with rendered output.
 **Decision gate.** Complete Analyze → Resolve → Apply above for this section before continuing.
@@ -1065,7 +1065,7 @@ review. The user turns this off only by asking explicitly
 
 ```bash
 
-if ! _OUTSIDE_CFG=$("$HOME/.claude/skills/gstack/bin/gstack-config" get --stored codex_reviews) || [ "$_OUTSIDE_CFG" = disabled ]; then
+if { case "$(printf '%s' "${GSTACK_NO_VOICE:-}" | tr '\r\n\t\v\f' '     ' | tr '[:upper:]' '[:lower:]' | sed 's/^ *//;s/ *$//')" in 1|true) true ;; *) false ;; esac || [ "$(printf '%s' "${CODEX_MODE:-}" | tr '\r\n\t\v\f' '     ' | tr '[:upper:]' '[:lower:]' | sed 's/^ *//;s/ *$//')" = "disabled" ]; } || ! _OUTSIDE_CFG=$("$HOME/.claude/skills/gstack/bin/gstack-config" get --stored codex_reviews) || [ "$_OUTSIDE_CFG" = disabled ]; then
   echo 'CODEX_MODE: disabled'
 elif ( # GSTACK_ACTIVE_HOST names the harness, never the model.
 if { [ -n "${CODEX_THREAD_ID:-}" ] || [ -n "${CODEX_SANDBOX:-}" ] || [ "${GSTACK_ACTIVE_HOST:-}" = codex ]; }; then
@@ -1078,7 +1078,7 @@ if { [ -n "${CODEX_THREAD_ID:-}" ] || [ -n "${CODEX_SANDBOX:-}" ] || [ "${GSTACK
   exit 78
 fi
 ); then
-  if command -v codex >/dev/null 2>&1; then echo 'CODEX_MODE: ready'; else echo 'CODEX_MODE: not_installed'; fi
+  if case "$(printf '%s' "${GSTACK_OFFLINE:-}" | tr '\r\n\t\v\f' '     ' | tr '[:upper:]' '[:lower:]' | sed 's/^ *//;s/ *$//')" in ""|0|false|off|no) false ;; *) true ;; esac; then echo 'CODEX_MODE: offline'; elif command -v codex >/dev/null 2>&1; then echo 'CODEX_MODE: ready'; else echo 'CODEX_MODE: not_installed'; fi
 else
   echo 'CODEX_MODE: under_current_harness'
 fi
@@ -1095,7 +1095,7 @@ Missing reviewer coverage is non-blocking; approvals and artifact rules still ap
 |---|---|
 | Disabled | Record disabled coverage below, then continue to planning decisions. No prompt, outside process or native replacement. |
 | Ready | Construct the prompt and run the foreground outside invocation. |
-| Any other mode (`not_installed`, `under_current_harness`) | Report the probe's diagnosis, construct the same prompt and use Native fallback. |
+| Any other mode (`not_installed`, `offline`, `under_current_harness`) | Report the probe's diagnosis, construct the same prompt and use Native fallback. |
 | Outside execution or output validation fails | Retain its output and diagnosis, finish termination, then use Native fallback. Auth: name the login repair; timeout: report the five-minute limit; empty response: say no response. |
 | Reviewer completes | Present its full output and go to Integrate reviewer findings. |
 | Native fallback unavailable or fails | Record unavailable coverage and continue to planning decisions. No clean-review credit. |
@@ -1792,15 +1792,17 @@ explicitly, never as CLEAR. Display a fresh `clean` result as CLEAR and
 
 After displaying the Review Readiness Dashboard, recommend the next review(s) based on what this CEO review discovered. Read the dashboard output to see which reviews have already been run and whether they are stale.
 
+**Filter by installed availability first.** Check your available-skills list before recommending or offering to run any next skill — never offer to run a skill that is not installed (for example, `/plan-design-review` is in the opt-in `design` pack and is absent on a default Core-10 install). When a relevant optional skill is not installed, omit it from the options and note how to add it without replacing saved packs: `./setup --add-include plan-design-review`.
+
 **Recommend /plan-eng-review if eng review is not skipped globally** — check the dashboard output for `skip_eng_review`. If it is `true`, eng review is opted out — do not recommend it. Otherwise, eng review is the required shipping gate. If this CEO review expanded scope, changed architectural direction, or accepted scope expansions, emphasize that a fresh eng review is needed. If an eng review already exists in the dashboard but the commit hash shows it predates this CEO review, note that it may be stale and should be re-run.
 
-**Recommend /plan-design-review if UI scope was detected** — specifically if Section 11 (Design & UX Review) was NOT skipped, or if accepted scope expansions included UI-facing features. If an existing design review is stale (commit hash drift), note that. In SCOPE REDUCTION mode, skip this recommendation — design review is unlikely relevant for scope cuts.
+**Recommend /plan-design-review if UI scope was detected and `/plan-design-review` is installed** — specifically if Section 11 (Design & UX Review) was NOT skipped, or if accepted scope expansions included UI-facing features. If an existing design review is stale (commit hash drift), note that. If `/plan-design-review` is not installed, omit it from the options and note `./setup --add-include plan-design-review` instead. In SCOPE REDUCTION mode, skip this recommendation — design review is unlikely relevant for scope cuts.
 
-**If both are needed, recommend eng review first** (required gate), then design review.
+**If both are needed and installed, recommend eng review first** (required gate), then design review.
 
-Use AskUserQuestion to present the next step. Include only applicable options:
+When at least 2 applicable, installed options remain, use AskUserQuestion to present the next step (omit any uninstalled or opted-out skill and re-letter remaining options cleanly); when fewer than 2 options remain (for example, `skip_eng_review` is `true` and `/plan-design-review` is not applicable or not installed), skip AskUserQuestion (native questions require 2–4 options) and state that no further installed reviews apply before continuing:
 - **A)** Run /plan-eng-review next (required gate)
-- **B)** Run /plan-design-review next (only if UI scope detected)
+- **B) Run /plan-design-review next:** only if UI scope detected and `/plan-design-review` is installed (otherwise omit and note `./setup --add-include plan-design-review`)
 - **C)** Skip — I'll handle reviews manually
 
 ## docs/designs Promotion (EXPANSION and SELECTIVE EXPANSION only)

@@ -7,7 +7,9 @@ There is one default cap: an observe-mode run that meters its own counter (the t
 or one row of a root thread's `tasks` with `--reading-from task`, below) and names no cap gets 50M, the line where
 /runaway-stopper stops a subagent, and prints `BUDGET_DEFAULT_CAP: 50M`; `--token-cap none` turns it off. A run that
 reads a shared counter (`--reading-from this`, `--meter-scope tree`) gets no default. Without a cap, /gstack-ship meters usage when it can and prints it, and
-nothing else changes.
+nothing else changes. When briefing a crew lane, size one total upfront budget covering build,
+review/verification, closeout, and restart rather than tiny fragmented sub-caps that trigger
+mid-flight cost escalations.
 
 ## What the cap guarantees
 
@@ -108,7 +110,55 @@ prints only result lines (`CODE: …` lines and `gstack-<bin>: …` refusals): `
 then `PHASE: <n> done`. A command still running after `--wait-s` keeps running; the run prints `WAITING:` and
 `NEXT: rerun`, and the same command resumes the wait. A failed command prints `STOP:` (exit 3); after the fix, the
 same command starts at it, because the journal (`phases/<n>/journal.json`) keeps each finished command by the
-sha256 of its text. A command a restart killed runs again; a changed list stops a replaced command that still runs, then reruns from its first changed command.
+sha256 of its text. A command a restart killed runs again. Outside Phase 2 a changed list stops a replaced command that still runs, then reruns from its first changed command.
+
+#### Recovering Phase 2 before review
+
+The journal tracks work, not clearance. Keep the same run, checkout, ledger and
+invocation record. A time stop still requires the [documented resume](#the-100-minute-stop);
+if already resumed, do not restart the clock or the budget. A stopped run does
+not reconcile commands until admitted.
+
+1. Check the open run ID, bound budget ledger, branch, original preflight,
+   exact command list, journal, logs and exit files. Require one proven owner
+   and no other writer. Preserve the failed pregate and logs before retrying.
+   On `WAITING` use the identical list. An exit of 3 is a failure, not a retry:
+   the first call that consumes it stops. If a replacement arrives first,
+   Phase 2 refuses to terminate the pending command and reports any completed
+   failure before replacing it. Retries keep failed entries in `failures` and
+   use distinct log paths. Never edit the journal or signal a recorded PID.
+2. `--tests-only` neither fetches nor integrates. If current-base integration
+   is mandatory, first confirm **no review has started**, no prior pass, no
+   active reader, a clean repaired head descended from the original, no
+   unfinished Git operation and no open carry route. Fetch the authorized
+   base and pin its exact commit. Recheck the PR, diff, scope, distribution,
+   `gstack-ship-policy show-effective --base <base>` and `check-history --plan merge`.
+   Stop on uncertainty, `stamp-at-merge`, prohibited integration, changed scope
+   or unmet requirements. Keep stricter history rules even under `squash-ok`.
+3. Where native repair is permitted, merge the fetched target into the feature
+   branch with `git merge --no-ff --no-edit <target-sha>`. Stop on conflict.
+   Confirm the actual parents are the repaired head and target, in that order,
+   the branch diff is unchanged and the tree is clean. Recheck policy and all
+   affected obligations, including distribution and test selection. A simulated
+   merge is not integration. Steps 1–3 remain historical; do not reopen full
+   preflight, reset review counts or assume a new approval.
+4. Keep the budget start unchanged. Replace the failed test command with
+   `gstack-ship-preflight --tests-only --base <base>` plus every required lane
+   and the applicable timeouts. Pin the command to the actual head and base
+   (for example, prepend checks of both full object IDs joined with `&&`).
+   Phase 2 stops instead of replaying Step 5 if its pregate binding is missing
+   or stale. Independently verify the exact fetched target, ancestry, HEAD,
+   tree and policy again after the run. Require `gstack-pregate verify`, every
+   registered check and remote obligation, and `gstack-evidence check` with
+   each expected `--label` and `--expect-cmd`. Inspect actual counts and pins:
+   a tree-only pass does not establish the required head or base.
+
+If tests require isolation, verify it for every test process and descendant
+before starting. Pregate runs **before** the explicit lanes. Wrapping `--lane`
+commands does not cover the selected runner or tests invoked by regeneration
+or guards. Isolating only the program loader does not isolate subsequent
+shells. Use an already isolated host covering all required processes or stop.
+Do not alter logging, nesting markers, policy or coverage to make a run fit.
 
 On Capy one call runs a whole phase: `gstack-ship-phase program` prints the checked-in program
 `lib/capy-ship-phase.js`, loaded like the review pass program. It reads this jam's counter into
@@ -307,10 +357,20 @@ A stop prints
     RECOVER: /gstack-ship --resume <record> --token-cap <used + reserved + unknown + projected tail>
     GSTACK_RESULT: skill=ship status=incomplete run=<dir>
 
-Raising the cap is the owner's call; the resume journals who raised it and their words:
+Before raising a cap, audit what spend bought against existing receipts, prior findings
+(including triaged notes), CI status, and remaining commitments, and diagnose any defect or
+waste first (deferring any fix that needs additional budget until authorized resume). Under a crew, routine in-scope engineering cap adjustments within crew share belong to
+the Captain (and crew share gaps go to the workflow/org orchestrator)—never an owner picker.
+Escalate to the owner only for an explicit owner-set cap or restriction, external spend, or
+another owner-only hold (or when running without a Captain). Changing the cap through `resume --token-cap` always requires
+`--approved-by <who> --words "<their words>"` naming the authorizing Captain or owner
+(recorded in the ledger's audit trail; by policy lanes never self-approve and there is no
+bypass—even if a legacy CLI stderr message still mentions only the owner, follow this crew
+routing policy; clock restarts or handoffs without `--token-cap` keep the existing cap and
+need no new approval):
 
 ```bash
-gstack-ship-budget resume --record <record> --token-cap <n> --approved-by Garry --words "raise it to finish" --reading <n>
+gstack-ship-budget resume --record <record> --token-cap <n> --approved-by "<captain-or-owner>" --words "raise it to finish" --reading <n>
 ```
 
 Every command takes `--run` or `--record`; runs are never found by branch or directory, and a
@@ -322,10 +382,10 @@ stops holding gstack upgrades and never writes the record or removes the marker 
 clock (GST-4109). While the checkout's /gstack-ship run record is that ledger's and still open (preflight bound the
 ledger to its run id, or for an older ledger the record opened after it), `start` always re-attaches the run, however far it
 got: a stricter `--token-cap` (lower, or a cap where the run had none) applies and prints `CAP: lowered …`, while a higher
-cap or `none` prints `CAP: kept admission_cap=<n> …`, since only `resume --token-cap` with the owner's words raises or removes
+cap or `none` prints `CAP: kept admission_cap=<n> …`, since only `resume --token-cap` with `--approved-by` and `--words` from the authorizing Captain or owner raises or removes
 one (GST-4132). A start never lifts a stop: on a stopped ledger it
-re-attaches, exits 3 and prints a `STOP:` line naming `resume`, which alone continues a stopped run (a cap raise with the
-owner's `--approved-by` and `--words`). Every re-attach first checks the run's limits at this start's reading (an observe
+re-attaches, exits 3 and prints a `STOP:` line naming `resume`, which alone continues a stopped run (a cap raise with
+`--approved-by` and `--words` from the authorizing Captain or owner). Every re-attach first checks the run's limits at this start's reading (an observe
 run stops only at its next note): a run past its cap, or past 100 active minutes, records the stop, exits 3 and prints a
 `RESUME:` line. A /gstack-ship that has ended is superseded untouched. In full:
 
